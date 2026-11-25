@@ -223,6 +223,104 @@ def daily_summaries(path: str | Path, points: dict[str, tuple[float, float]]) ->
         ds.close()
 
 
+def _grid_points_in_polygon(ds, geometry: dict) -> list[tuple[int, int]]:
+    """Indices (iy, ix) des points de grille dont le centre tombe dans le polygone/multipolygone
+    GeoJSON donné. Recherche restreinte à la boîte englobante du polygone (grille 3 km : la
+    boîte ne contient jamais plus de quelques dizaines de points, donc une boucle Python est
+    largement assez rapide, pas besoin de shapely.vectorized)."""
+    from shapely.geometry import Point, shape
+
+    poly = shape(geometry)
+    minx, miny, maxx, maxy = poly.bounds
+    xlat = np.asarray(ds.variables["XLAT"][0, :, :])
+    xlong = np.asarray(ds.variables["XLONG"][0, :, :])
+    bbox = (xlat >= miny) & (xlat <= maxy) & (xlong >= minx) & (xlong <= maxx)
+    cells = []
+    for iy, ix in np.argwhere(bbox):
+        iy, ix = int(iy), int(ix)
+        if poly.contains(Point(float(xlong[iy, ix]), float(xlat[iy, ix]))):
+            cells.append((iy, ix))
+    return cells
+
+
+def daily_summary_in_polygon(ds, geometry: dict) -> DailySummary:
+    """Résumé journalier CORE + EXTENDED, moyenné sur tous les points de grille dont le centre
+    tombe dans le polygone GeoJSON de la zone (contour réel), plutôt qu'un point unique -- plus
+    représentatif pour une commune qui couvre plusieurs points de grille à 3 km de résolution.
+    Si le polygone est trop petit pour contenir un point de grille (certaines communes font moins
+    de 9 km²), repli sur le point le plus proche de son centroïde (comportement identique à
+    `daily_summary_at_point`, donc `distance_km` reste significatif dans ce cas précis)."""
+    cells = _grid_points_in_polygon(ds, geometry)
+    if not cells:
+        from shapely.geometry import shape
+
+        c = shape(geometry).centroid
+        return daily_summary_at_point(ds, c.y, c.x)
+
+    def _mean_series(name: str) -> np.ndarray:
+        return np.mean([ds.variables[name][:, iy, ix] for iy, ix in cells], axis=0)
+
+    t2 = _mean_series("T2")
+    q2 = _mean_series("Q2")
+    psfc = _mean_series("PSFC")
+    u10 = _mean_series("U10")
+    v10 = _mean_series("V10")
+    rainc = _mean_series("RAINC")
+    rainnc = _mean_series("RAINNC")
+
+    wind_speed = np.sqrt(u10**2 + v10**2)
+    rh = _relative_humidity_pct(t2, q2, psfc)
+    precip_total = float((rainc[-1] + rainnc[-1]) - (rainc[0] + rainnc[0]))
+    t2_c = t2 - 273.15
+
+    xlat = ds.variables["XLAT"][0, :, :]
+    xlong = ds.variables["XLONG"][0, :, :]
+    lat_used = float(np.mean([xlat[iy, ix] for iy, ix in cells]))
+    lon_used = float(np.mean([xlong[iy, ix] for iy, ix in cells]))
+
+    extended_per_cell = [_extended_summary(ds, iy, ix) for iy, ix in cells]
+    extended_avg = {
+        key: float(np.mean([e[key] for e in extended_per_cell if key in e]))
+        for key in extended_per_cell[0]
+    } if extended_per_cell else {}
+
+    return DailySummary(
+        forecast_date=run_date(ds),
+        lat_used=lat_used,
+        lon_used=lon_used,
+        # 0.0 signale un résumé "polygone" (moyenne sur le contour réel, pas de point unique le
+        # plus proche à mesurer) -- distinct d'un résumé par point où distance_km est significatif.
+        distance_km=0.0,
+        temp_min_c=float(t2_c.min()),
+        temp_max_c=float(t2_c.max()),
+        temp_mean_c=float(t2_c.mean()),
+        precip_total_mm=max(precip_total, 0.0),
+        wind_speed_mean_ms=float(wind_speed.mean()),
+        wind_speed_max_ms=float(wind_speed.max()),
+        humidity_mean_pct=float(rh.mean()),
+        extended=extended_avg,
+    )
+
+
+def daily_summaries_for_zones(path: str | Path, zones: dict[str, dict]) -> dict[str, dict]:
+    """Comme `daily_summaries`, mais par zone plutôt que par point brut : `zones` est
+    {cle: {"lat": float, "lon": float, "geometry": dict | None}}. Une zone avec un contour
+    GeoJSON (`geometry`) est résumée par moyenne sur son polygone (`daily_summary_in_polygon`) ;
+    sans contour, repli sur le point le plus proche de (lat, lon) comme avant."""
+    ds = open_wrf(path)
+    try:
+        out: dict[str, dict] = {}
+        for key, zone in zones.items():
+            geometry = zone.get("geometry")
+            if geometry:
+                out[key] = daily_summary_in_polygon(ds, geometry).as_dict()
+            else:
+                out[key] = daily_summary_at_point(ds, zone["lat"], zone["lon"]).as_dict()
+        return out
+    finally:
+        ds.close()
+
+
 def raw_variable_at_point(ds, lat: float, lon: float, variable: str, level: int | None = None) -> dict:
     """Valeurs des 24 échéances d'UNE variable quelconque du catalogue au point le plus proche de
     (lat, lon), plus min/max/moyenne sur la journée -- pour accéder à une variable qui n'est ni

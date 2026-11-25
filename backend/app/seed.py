@@ -8,6 +8,7 @@ Les contours GeoJSON des zones ne sont pas fournis : à charger depuis les fichi
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -30,7 +31,11 @@ _COMMUNES_DATA_PATH = Path(__file__).parent / "data" / "burkina_communes.json"
 _NAME_ALIASES = {"Ambsouya": "Absouya"}
 
 
+@lru_cache(maxsize=1)
 def _load_all_communes() -> list[dict]:
+    # Mis en cache : le fichier source inclut désormais le contour GeoJSON des 351 communes
+    # (~38 Mo, cf. module3/README.md), coûteux à reparser à chaque appel -- en particulier dans
+    # les tests, où chaque fixture `db` reseede une base vierge.
     rows = json.loads(_COMMUNES_DATA_PATH.read_text(encoding="utf-8"))
     for row in rows:
         row["name"] = _NAME_ALIASES.get(row["name"], row["name"])
@@ -99,7 +104,8 @@ def seed_reference_data(db: Session) -> None:
         pilot_names = set(COMMUNES)
         for row in _load_all_communes():
             db.add(Zone(name=row["name"], kind=ZoneKind.commune, is_pilot=row["name"] in pilot_names,
-                       commune_names=[row["name"]], latitude=row["latitude"], longitude=row["longitude"]))
+                       commune_names=[row["name"]], latitude=row["latitude"], longitude=row["longitude"],
+                       geometry=row.get("geometry")))
         for name in SAMPLE_REGIONS:
             db.add(Zone(name=name, kind=ZoneKind.region, is_pilot=False, commune_names=[]))
     if not db.scalar(select(func.count()).select_from(AlertType)):

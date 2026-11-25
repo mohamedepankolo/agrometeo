@@ -349,6 +349,51 @@ def test_raw_variable_single_and_all(client, staff, wrf_file, pilot_zone):
     assert "T2" in body["results"] and "SWDOWN" in body["results"]
 
 
+def test_ingest_averages_over_polygon_when_zone_has_geometry(client, staff, wrf_file, no_preexisting_zones, db):
+    """Une zone avec un contour GeoJSON est résumée par moyenne sur tous les points de grille
+    qu'il contient (pas juste le point le plus proche de son centre) : ici un polygone couvrant
+    6 points de grille (lat 12.6/12.7 x lon -1.5/-1.4/-1.3) sur la mini-grille de test, dont la
+    température varie dans le temps mais est uniforme spatialement (donc le résultat agrégé doit
+    rester identique à un résumé par point) tandis que `distance_km` doit valoir 0 (signal
+    "résumé polygone", pas un point unique mesuré)."""
+    from app.models_content import Zone, ZoneKind
+
+    polygon_geometry = {
+        "type": "Polygon",
+        "coordinates": [[
+            [-1.55, 12.55], [-1.25, 12.55], [-1.25, 12.75], [-1.55, 12.75], [-1.55, 12.55],
+        ]],
+    }
+    zone = Zone(name="Kaya-poly-test", kind=ZoneKind.commune, is_pilot=True, commune_names=["Kaya-poly-test"],
+               latitude=IN_DOMAIN[0], longitude=IN_DOMAIN[1], geometry=polygon_geometry)
+    db.add(zone)
+    db.commit()
+
+    headers = staff(Role.agent_anam)
+    r = client.post("/forecasts/ingest", json={"filename": wrf_file}, headers=headers)
+    run_id = r.json()["id"]
+    run = client.get(f"/forecasts/runs/{run_id}", headers=headers).json()
+    assert run["zones_done"] == 1
+
+    item = client.get("/forecasts", params={"zone_id": zone.id}).json()[0]
+    assert item["distance_km"] == 0.0
+    assert item["temp_max_c"] == pytest.approx(35.0, abs=0.1)
+    assert item["precip_total_mm"] == pytest.approx(4.5, abs=0.1)
+
+
+def test_zone_without_geometry_still_uses_nearest_point(client, staff, wrf_file, pilot_zone):
+    """Non-régression : une zone sans `geometry` (le cas de toutes les zones existantes avant
+    cette fonctionnalité) continue d'utiliser le point le plus proche, comme avant."""
+    headers = staff(Role.agent_anam)
+    assert pilot_zone.geometry is None
+    r = client.post("/forecasts/ingest", json={"filename": wrf_file}, headers=headers)
+    run_id = r.json()["id"]
+    run = client.get(f"/forecasts/runs/{run_id}", headers=headers).json()
+    assert run["zones_done"] == 1
+    item = client.get("/forecasts", params={"zone_id": pilot_zone.id}).json()[0]
+    assert item["distance_km"] < 1.0
+
+
 def test_raw_variable_requires_source_file_still_present(client, staff, wrf_file, pilot_zone):
     headers = staff(Role.agent_anam)
     r = client.post("/forecasts/ingest", json={"filename": wrf_file}, headers=headers)

@@ -124,17 +124,48 @@ large par défaut, avec la possibilité de cibler précisément.
    relisant le fichier source, qui doit donc **encore exister** dans `wrf_incoming_dir` (409 sinon).
    Une variable à 4 dimensions (profil vertical, niveau de sol) demande un `level` explicite.
 
+## Extraction par polygone (contour réel de commune)
+
+Les 351 communes ont en réalité déjà un contour GeoJSON officiel disponible : OCHA/Institut
+Géographique du Burkina (même source que `burkina_communes.json`, admin niveau 3,
+`data.humdata.org`), simplement pas encore exploité. `Zone.geometry` (déjà prévu dans le modèle,
+"fourni par l'ANAM") est maintenant rempli pour les 351 communes à partir de ce contour, par
+correspondance exacte de `pcode`.
+
+Quand une zone a un `geometry`, `daily_summary_in_polygon` (`wrf_reader.py`) moyenne CORE et
+EXTENDED sur tous les points de grille dont le centre tombe dans le polygone (grille 3 km : en
+général plusieurs dizaines de points pour une commune de taille moyenne), au lieu du seul point le
+plus proche de son centre -- plus représentatif pour une commune qui couvre plusieurs points de
+grille. Repli automatique sur le point le plus proche si le polygone est trop petit pour contenir
+un point de grille (`daily_summaries_for_zones`, utilisé par l'ingestion). Une zone sans
+`geometry` continue de fonctionner exactement comme avant (point le plus proche). `distance_km`
+vaut `0.0` dans la réponse quand le résumé vient d'une moyenne sur polygone (pas de point unique
+mesuré) -- une valeur positive signale un résumé par point (repli, ou zone sans contour).
+
+**Limite restante** : l'unique ingestion déjà faite (23/05/2022) a été calculée avant ce
+changement -- ses résultats stockés restent par point (déjà précis, 0.46 km d'écart pour Kaya).
+Seules les ingestions FUTURES bénéficient automatiquement de la moyenne par polygone.
+
+## Automatisation de l'ingestion
+
+`backend/scripts/auto_ingest_wrf.py` tourne désormais via une tâche cron de l'utilisateur
+`citadelle` sur le serveur (toutes les 15 min, propre venv léger sous
+`anam-data/auto_ingest/`, aucun paquet système touché) : liste les fichiers de
+`wrf_incoming_dir` (`GET /forecasts/incoming`), compare aux ingestions déjà connues
+(`GET /forecasts/runs`), et lance `POST /forecasts/ingest` pour chaque nouveau fichier -- plus
+besoin d'appeler l'ingestion à la main après un dépôt de fichier. Log :
+`anam-data/auto_ingest/auto_ingest.log`.
+
 ## Limites connues / à faire
 
-- **Extraction par point, pas par polygone.** Les zones n'ont pour l'instant que des coordonnées
-  ponctuelles. Une fois les contours GeoJSON des zones fournis par l'ANAM (`Zone.geometry`), une
-  moyenne sur tous les points de grille à l'intérieur du polygone serait plus représentative
-  qu'un point unique — nécessiterait `shapely` (pas encore une dépendance).
-- **Un fichier = un jour, ingestion manuelle.** Pas encore d'automatisation pour traiter en bloc
-  la trentaine de fichiers reçus (une simple boucle sur `POST /forecasts/ingest` suffirait, mais
-  n'a pas été scriptée — l'équipe n'a pour l'instant que 3 fichiers de test en local).
+- **Un seul fichier ingéré jusqu'ici** (23/05/2022). Deux autres (24, 25 mai 2022) ont existé en
+  local mais ne sont plus disponibles sur cette machine (espace disque insuffisant pour en garder
+  une copie) -- à redéposer (USB/SFTP) si un test multi-dates est voulu.
 - **`GET /forecasts/raw` dépend d'un fichier encore présent.** Si `wrf_incoming/` est nettoyé après
   ingestion pour économiser l'espace disque (ce qui est fait manuellement aujourd'hui, cf. plus
   haut), l'accès à une variable "à la demande" pour cette ingestion devient impossible -- seuls
   `core` et `extended` (déjà stockés) restent disponibles. À garder en tête si l'accès aux 242
   variables doit rester possible longtemps après l'ingestion.
+- **Espace disque.** ~252 Go utilisés / 1,4 To libres sur le serveur partagé au 25/11/2026 (chaque
+  fichier wrfout ingéré reste ~5 Go+) -- large marge pour l'instant, à surveiller si beaucoup
+  d'autres fichiers sont ingérés.

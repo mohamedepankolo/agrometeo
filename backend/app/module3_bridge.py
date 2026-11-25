@@ -45,6 +45,15 @@ def daily_summaries(path: Path, points: dict[str, tuple[float, float]]) -> dict[
     return wrf_reader.daily_summaries(path, points)
 
 
+def daily_summaries_for_zones(path: Path, zones: dict[str, dict]) -> dict[str, dict]:
+    """Résumé journalier par zone, moyenné sur le contour GeoJSON de la zone si elle en a un
+    (`zones[id] = {"lat", "lon", "geometry"}`), sinon par point le plus proche."""
+    _load()
+    import wrf_reader
+
+    return wrf_reader.daily_summaries_for_zones(path, zones)
+
+
 def list_variables() -> list[dict]:
     """Catalogue des 242 variables du format WRF (figé, ne lit aucun fichier)."""
     _load()

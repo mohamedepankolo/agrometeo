@@ -58,8 +58,8 @@ def _ingest(db, run: ForecastRun) -> None:
         run.forecast_date = bridge.run_date(path)
         return
 
-    points = {z.id: (z.latitude, z.longitude) for z in zones}
-    summaries = bridge.daily_summaries(path, points)
+    zone_inputs = {z.id: {"lat": z.latitude, "lon": z.longitude, "geometry": z.geometry} for z in zones}
+    summaries = bridge.daily_summaries_for_zones(path, zone_inputs)
     by_id = {z.id: z for z in zones}
 
     done = skipped = 0

@@ -14,13 +14,21 @@ from sqlalchemy.orm import Session
 from .. import notifications, services
 from ..config import get_settings
 from ..db import Base, get_db
+from ..rbac import require_permission
 
 router = APIRouter(prefix="/dev", tags=["Développement (désactivé en production)"])
 
 _REDACTED = {"password_hash", "totp_secret_enc", "code_hash", "token_hash", "token"}
 
+# Ces routes exposent des codes de vérification/réinitialisation et un explorateur de base de
+# données complet : jamais montées en production (dev_tools, cf. main.py), mais sur un
+# déploiement ENV=dev exposé publiquement, "jamais en prod" ne suffit pas -- sans ça, n'importe
+# qui connaissant un numéro de téléphone pouvait récupérer le code de réinitialisation de
+# n'importe quel compte sans aucune authentification. Protégé comme le reste des outils internes.
+_dev_auth = [Depends(require_permission("content:manage"))]
 
-@router.get("/status", response_model=dict)
+
+@router.get("/status", response_model=dict, dependencies=_dev_auth)
 def dev_status():
     """État de la configuration : backends d'envoi actifs, dépendances externes, stockage."""
     s = get_settings()
@@ -37,13 +45,13 @@ def dev_status():
     }
 
 
-@router.get("/outbox", response_model=list)
+@router.get("/outbox", response_model=list, dependencies=_dev_auth)
 def outbox(limit: int = Query(default=30, ge=1, le=200)):
     """Derniers messages « envoyés » par les backends `console` (SMS, e-mail, push, WhatsApp simulés)."""
     return list(reversed(notifications.OUTBOX[-limit:]))
 
 
-@router.get("/verification-code", response_model=dict)
+@router.get("/verification-code", response_model=dict, dependencies=_dev_auth)
 def last_verification_code(identifier: str):
     """Dernier code de vérification simulé envoyé à ce numéro / e-mail (pour tester l'inscription sans SMS réel)."""
     from ..identifiers import classify_identifier
@@ -59,7 +67,7 @@ def last_verification_code(identifier: str):
     raise HTTPException(404, "Aucun code envoyé à cet identifiant.")
 
 
-@router.get("/password-reset-code", response_model=dict)
+@router.get("/password-reset-code", response_model=dict, dependencies=_dev_auth)
 def last_password_reset_code(identifier: str):
     """Dernier code de réinitialisation de mot de passe simulé envoyé à ce numéro / e-mail
     (pour tester /auth/forgot-password + /auth/reset-password sans SMS réel)."""
@@ -76,11 +84,11 @@ def last_password_reset_code(identifier: str):
     raise HTTPException(404, "Aucun code envoyé à cet identifiant.")
 
 
-@router.post("/reset-2fa", response_model=dict)
+@router.post("/reset-2fa", response_model=dict, dependencies=_dev_auth)
 def reset_2fa_for_tests(identifier: str, db: Session = Depends(get_db)):
-    """Réinitialise la 2FA d'un compte SANS authentification (utile en test : la reconfiguration ne redonne
-    jamais le secret d'origine une fois la page/session fermée — cf. `/admin/.../reset-2fa` pour l'équivalent
-    protégé, réservé aux administrateurs, à utiliser en production)."""
+    """Réinitialise la 2FA d'un compte sans repasser par le flux normal (utile en test : la
+    reconfiguration ne redonne jamais le secret d'origine une fois la page/session fermée — cf.
+    `/admin/.../reset-2fa` pour l'équivalent réservé aux administrateurs, à utiliser en production)."""
     user = services.find_user(db, identifier)
     if user is None:
         raise HTTPException(404, "Compte introuvable.")
@@ -92,7 +100,7 @@ def reset_2fa_for_tests(identifier: str, db: Session = Depends(get_db)):
     return {"message": f"2FA réinitialisée pour {identifier} : reconnectez-vous pour la reconfigurer."}
 
 
-@router.get("/db", response_model=dict)
+@router.get("/db", response_model=dict, dependencies=_dev_auth)
 def db_tables(db: Session = Depends(get_db)):
     """Tables de la base et nombre de lignes."""
     from .. import models, models_content  # noqa: F401
@@ -100,7 +108,7 @@ def db_tables(db: Session = Depends(get_db)):
     return {name: db.scalar(select(func.count()).select_from(table)) for name, table in sorted(Base.metadata.tables.items())}
 
 
-@router.get("/db/{table}", response_model=dict)
+@router.get("/db/{table}", response_model=dict, dependencies=_dev_auth)
 def db_rows(table: str, limit: int = Query(default=50, ge=1, le=500), offset: int = Query(default=0, ge=0),
             db: Session = Depends(get_db)):
     """Contenu d'une table en lecture seule. Mots de passe hachés, secrets 2FA, codes et jetons masqués."""

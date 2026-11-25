@@ -72,21 +72,37 @@ def test_sms_pilot_tracking(client, staff, make_user):
 
 
 # ------------------------------------------------------------ outils de développement
-def test_dev_tools_verification_code_and_db_explorer(client, make_user):
-    client.post("/auth/register", json={"method": "phone", "phone": "70123456", "password": PASSWORD})
-    code = client.get("/dev/verification-code", params={"identifier": "70123456"}).json()["code"]
-    assert client.post("/auth/verify", json={"identifier": "70123456", "code": code}).status_code == 200
-    assert client.get("/dev/verification-code", params={"identifier": "79999999"}).status_code == 404
+def test_dev_tools_require_auth(client):
+    """Ces routes renvoient des codes de vérification/réinitialisation et un explorateur de base
+    de données complet -- jamais sans authentification, même en dev (un déploiement ENV=dev
+    exposé publiquement ne doit pas laisser n'importe qui récupérer le code de n'importe quel
+    compte juste en connaissant son numéro)."""
+    assert client.get("/dev/verification-code", params={"identifier": "70123456"}).status_code == 401
+    assert client.get("/dev/password-reset-code", params={"identifier": "70123456"}).status_code == 401
+    assert client.post("/dev/reset-2fa", params={"identifier": "70123456"}).status_code == 401
+    assert client.get("/dev/db").status_code == 401
+    assert client.get("/dev/db/users").status_code == 401
+    assert client.get("/dev/status").status_code == 401
+    assert client.get("/dev/outbox").status_code == 401
 
-    tables = client.get("/dev/db").json()
-    # 351 communes officielles (Module 3) + 5 régions d'exemple citées dans les alertes
-    assert tables["users"] == 1 and tables["zones"] == 356 and tables["alert_types"] == 7
-    rows = client.get("/dev/db/users").json()
-    user = rows["rows"][0]
-    assert user["password_hash"] == "***" and user["phone"] == "+22670123456"
-    assert client.get("/dev/db/inconnue").status_code == 404
-    assert client.get("/dev/status").json()["backends"]["sms"] == "console"
-    assert client.get("/dev/outbox").json()[0]["channel"] == "sms"
+
+def test_dev_tools_verification_code_and_db_explorer(client, make_user, staff):
+    headers = staff()
+    client.post("/auth/register", json={"method": "phone", "phone": "70123456", "password": PASSWORD})
+    code = client.get("/dev/verification-code", params={"identifier": "70123456"}, headers=headers).json()["code"]
+    assert client.post("/auth/verify", json={"identifier": "70123456", "code": code}).status_code == 200
+    assert client.get("/dev/verification-code", params={"identifier": "79999999"}, headers=headers).status_code == 404
+
+    tables = client.get("/dev/db", headers=headers).json()
+    # 351 communes officielles (Module 3) + 5 régions d'exemple citées dans les alertes ;
+    # 2 users = le compte agent créé par `staff()` (pour s'authentifier ici) + celui enregistré ci-dessus
+    assert tables["users"] == 2 and tables["zones"] == 356 and tables["alert_types"] == 7
+    rows = client.get("/dev/db/users", headers=headers).json()
+    user = next(r for r in rows["rows"] if r["phone"] == "+22670123456")
+    assert user["password_hash"] == "***"
+    assert client.get("/dev/db/inconnue", headers=headers).status_code == 404
+    assert client.get("/dev/status", headers=headers).json()["backends"]["sms"] == "console"
+    assert client.get("/dev/outbox", headers=headers).json()[0]["channel"] == "sms"
 
 
 # ------------------------------------------------------------ documentation OpenAPI

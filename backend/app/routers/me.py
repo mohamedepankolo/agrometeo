@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import services
+from .. import services, storage
+from ..config import get_settings
 from ..db import get_db
-from ..models import User
+from ..models import User, VerificationCode, utcnow
 from ..rbac import get_current_user
-from ..schemas import MessageResponse, PasswordChange, ProfileUpdate, UserOut
-from ..security import hash_password, verify_password
+from ..schemas import EmailAdd, MessageResponse, PasswordChange, PhoneAdd, ProfileUpdate, UserOut, VerifyContactRequest
+from ..security import codes_match, hash_password, verify_password
 
 router = APIRouter(prefix="/me", tags=["Profil"])
 
@@ -20,7 +22,7 @@ def get_me(user: User = Depends(get_current_user)):
 
 @router.patch("", response_model=UserOut)
 def update_me(body: ProfileUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Met à jour la commune, la langue préférée et le mode de réception des alertes."""
+    """Met à jour le nom, la commune, la langue préférée et le mode de réception des alertes."""
     data = body.model_dump(exclude_unset=True)
     channels = data.get("notification_channels")
     if channels is not None:
@@ -32,6 +34,85 @@ def update_me(body: ProfileUpdate, user: User = Depends(get_current_user), db: S
         data["notification_channels"] = sorted(values)
     for field, value in data.items():
         setattr(user, field, value)
+    db.commit()
+    return user
+
+
+@router.post("/avatar", response_model=UserOut)
+def upload_avatar(file: UploadFile = File(description="Photo de profil (JPEG ou PNG)"),
+                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Remplace la photo de profil. Taille et type réel du fichier vérifiés (pas seulement l'extension,
+    cf. storage.save_upload) -- la précédente photo est écrasée, jamais accumulée."""
+    saved = storage.save_upload(file, storage.content_dir("avatars", user.id), "avatar", "image")
+    user.avatar_path = storage.rel(saved)
+    db.commit()
+    return user
+
+
+@router.delete("/avatar", response_model=UserOut)
+def delete_avatar(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Retire la photo de profil (repli sur l'avatar par défaut côté app)."""
+    if user.avatar_path:
+        storage.absolute(user.avatar_path).unlink(missing_ok=True)
+        user.avatar_path = None
+        db.commit()
+    return user
+
+
+@router.post("/phone", response_model=UserOut)
+def add_phone(body: PhoneAdd, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Ajoute un numéro de téléphone au compte (en complément de l'e-mail, par ex.) et envoie un
+    code SMS à confirmer via `/me/verify-contact`. Refusé si le compte a déjà un téléphone."""
+    if user.phone:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ce compte a déjà un numéro de téléphone.")
+    if services.find_conflicts(db, body.phone, None, None):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Un compte existe déjà avec ce numéro.")
+    user.phone = body.phone
+    user.phone_verified = False
+    db.commit()
+    services.issue_verification_code(db, user, "sms", respect_cooldown=False)
+    return user
+
+
+@router.post("/email", response_model=UserOut)
+def add_email(body: EmailAdd, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Ajoute une adresse e-mail au compte (en complément du téléphone, par ex.) et envoie un
+    code e-mail à confirmer via `/me/verify-contact`. Refusé si le compte a déjà une adresse e-mail."""
+    if user.email:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ce compte a déjà une adresse e-mail.")
+    if services.find_conflicts(db, None, body.email, None):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Un compte existe déjà avec cette adresse.")
+    user.email = body.email
+    user.email_verified = False
+    db.commit()
+    services.issue_verification_code(db, user, "email", respect_cooldown=False)
+    return user
+
+
+@router.post("/verify-contact", response_model=UserOut)
+def verify_contact(body: VerifyContactRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Confirme le code reçu pour le canal donné (après `/me/phone` ou `/me/email`, ou pour finir
+    de vérifier le second canal fourni à l'inscription par `both`)."""
+    row = db.scalar(select(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.channel == body.channel,
+                                                    VerificationCode.consumed.is_(False))
+                    .order_by(VerificationCode.created_at.desc()).limit(1))
+    if not row or row.expires_at < utcnow():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Code invalide ou expiré.")
+
+    row.attempts += 1
+    if row.attempts > get_settings().verification_max_attempts:
+        row.consumed = True
+        db.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Code invalide ou expiré.")
+    if not codes_match(body.code, row.code_hash):
+        db.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Code invalide ou expiré.")
+
+    row.consumed = True
+    if body.channel == "sms":
+        user.phone_verified = True
+    else:
+        user.email_verified = True
     db.commit()
     return user
 

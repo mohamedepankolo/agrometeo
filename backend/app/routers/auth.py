@@ -62,7 +62,8 @@ class RegisterResponse(BaseModel):
 # ============================================================== inscription
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
 def register(body: RegisterRequest, db: Session = Depends(get_db)):
-    """Inscription grand public : par téléphone (code SMS), e-mail (code par e-mail) ou compte local.
+    """Inscription grand public : par téléphone (code SMS), e-mail (code par e-mail), les deux
+    (un code par canal, chacun vérifiable indépendamment) ou compte local.
 
     Le rôle attribué est toujours `grand_public` ; les rôles internes sont créés par un administrateur.
     """
@@ -70,15 +71,15 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
     if services.find_conflicts(db, body.phone, body.email, body.username):
         raise HTTPException(status.HTTP_409_CONFLICT, "Un compte existe déjà avec cet identifiant.")
 
-    channel = {"phone": "sms", "email": "email", "local": None}[body.method]
+    channel = {"phone": "sms", "email": "email", "both": "both", "local": None}[body.method]
     if body.method == "local":
         account_status = UserStatus.active if s.local_account_auto_activate else UserStatus.pending
     else:
         account_status = UserStatus.pending  # activé après vérification du code
 
     user = User(
-        phone=body.phone if body.method == "phone" else None,
-        email=body.email if body.method == "email" else None,
+        phone=body.phone if body.method in ("phone", "both") else None,
+        email=body.email if body.method in ("email", "both") else None,
         username=body.username if body.method == "local" else None,
         password_hash=hash_password(body.password),
         full_name=body.full_name,
@@ -95,7 +96,12 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Un compte existe déjà avec cet identifiant.") from None
 
-    if channel:
+    if channel == "both":
+        services.issue_verification_code(db, user, "sms", respect_cooldown=False)
+        services.issue_verification_code(db, user, "email", respect_cooldown=False)
+        message = ("Compte créé. Saisissez le code reçu par SMS ou par e-mail pour l'activer "
+                   "(l'autre canal pourra être confirmé plus tard).")
+    elif channel:
         services.issue_verification_code(db, user, channel, respect_cooldown=False)
         message = "Compte créé. Saisissez le code reçu pour l'activer."
     elif account_status == UserStatus.pending:
@@ -108,13 +114,19 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
 
 @router.post("/verify", response_model=MessageResponse)
 def verify(body: VerifyRequest, db: Session = Depends(get_db)):
-    """Valide le code reçu par SMS / e-mail et active le compte."""
+    """Valide le code reçu par SMS / e-mail et active le compte.
+
+    Si le compte a reçu un code sur chaque canal (inscription par `both`), chaque canal se vérifie
+    indépendamment avec son propre code : l'identifiant fourni (téléphone ou e-mail) détermine lequel.
+    """
     s = get_settings()
     ident = classify_identifier(body.identifier)
     user = services.find_user(db, body.identifier) if ident and ident[0] != "username" else None
     row = None
     if user:
-        row = db.scalar(select(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.consumed.is_(False))
+        channel = "sms" if ident[0] == "phone" else "email"
+        row = db.scalar(select(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.channel == channel,
+                                                        VerificationCode.consumed.is_(False))
                         .order_by(VerificationCode.created_at.desc()).limit(1))
     if not user or not row or row.expires_at < utcnow():
         raise INVALID_CODE
@@ -142,12 +154,18 @@ def verify(body: VerifyRequest, db: Session = Depends(get_db)):
 
 @router.post("/resend-code", response_model=MessageResponse, status_code=status.HTTP_202_ACCEPTED)
 def resend_code(body: ResendRequest, db: Session = Depends(get_db)):
-    """Renvoie un code. Réponse identique que le compte existe ou non (pas d'énumération de comptes)."""
+    """Renvoie un code. Réponse identique que le compte existe ou non (pas d'énumération de comptes).
+
+    Fonctionne aussi sur un compte déjà actif si le canal visé par l'identifiant n'est pas encore
+    vérifié (cas d'une inscription par `both` où l'autre canal reste à confirmer)."""
     ident = classify_identifier(body.identifier)
     user = services.find_user(db, body.identifier) if ident and ident[0] != "username" else None
-    if user and user.status == UserStatus.pending:
-        services.issue_verification_code(db, user, "sms" if ident[0] == "phone" else "email")
-    return MessageResponse(message="Si un compte en attente correspond, un nouveau code vient d'être envoyé.")
+    if user:
+        channel = "sms" if ident[0] == "phone" else "email"
+        verified = user.phone_verified if channel == "sms" else user.email_verified
+        if user.status == UserStatus.pending or (user.status == UserStatus.active and not verified):
+            services.issue_verification_code(db, user, channel)
+    return MessageResponse(message="Si un code peut être envoyé pour cet identifiant, il vient de l'être.")
 
 
 # ============================================================== mot de passe oublié
@@ -175,7 +193,9 @@ def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
     user = services.find_user(db, body.identifier) if ident and ident[0] in ("phone", "email") else None
     row = None
     if user:
-        row = db.scalar(select(PasswordResetCode).where(PasswordResetCode.user_id == user.id, PasswordResetCode.consumed.is_(False))
+        channel = "sms" if ident[0] == "phone" else "email"
+        row = db.scalar(select(PasswordResetCode).where(PasswordResetCode.user_id == user.id, PasswordResetCode.channel == channel,
+                                                         PasswordResetCode.consumed.is_(False))
                         .order_by(PasswordResetCode.created_at.desc()).limit(1))
     if not user or not row or row.expires_at < utcnow():
         raise INVALID_CODE

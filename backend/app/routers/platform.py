@@ -69,20 +69,27 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
     Les URLs à utiliser sont fournies dans les champs `media` / `image_url` / `pdf_url` des contenus."""
     not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Fichier introuvable.")
     parts = path.split("/")
-    if len(parts) < 3 or parts[0] not in {"alerts", "bulletins"}:
+    if len(parts) < 3 or parts[0] not in {"alerts", "bulletins", "avatars"}:
         raise not_found
-    row = db.get(Alert if parts[0] == "alerts" else Bulletin, parts[1])
-    if row is None:
-        raise not_found
-    if row.status != ContentStatus.published:
-        staff = user
-        if staff is None and token:
-            try:
-                staff = user_from_token(db, token)
-            except HTTPException:
-                staff = None
-        if not has_permission(staff, "content:manage"):
+    if parts[0] == "avatars":
+        # Photo de profil : pas de notion de brouillon/publié (contrairement aux alertes/bulletins) --
+        # publique dès l'envoi, comme un avatar sur n'importe quelle appli. Juste vérifier que le compte existe
+        # encore (évite de servir un avatar orphelin après suppression du compte).
+        if db.get(User, parts[1]) is None:
             raise not_found
+    else:
+        row = db.get(Alert if parts[0] == "alerts" else Bulletin, parts[1])
+        if row is None:
+            raise not_found
+        if row.status != ContentStatus.published:
+            staff = user
+            if staff is None and token:
+                try:
+                    staff = user_from_token(db, token)
+                except HTTPException:
+                    staff = None
+            if not has_permission(staff, "content:manage"):
+                raise not_found
     try:
         file = storage.absolute(path)
     except ValueError:

@@ -63,6 +63,13 @@ class User(Base):
     username: Mapped[str | None] = mapped_column(String(32), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str | None] = mapped_column(String(120))
+    avatar_path: Mapped[str | None] = mapped_column(String(255))  # relatif à STORAGE_DIR, cf. storage.py
+
+    @property
+    def avatar_url(self) -> str | None:
+        from . import storage
+
+        return storage.media_url(self.avatar_path)
 
     role: Mapped[Role] = mapped_column(_enum(Role), default=Role.grand_public)
     status: Mapped[UserStatus] = mapped_column(_enum(UserStatus), default=UserStatus.pending)

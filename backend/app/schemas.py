@@ -50,7 +50,7 @@ class _Identity(BaseModel):
 
 
 class RegisterRequest(_Identity):
-    method: Literal["phone", "email", "local"]
+    method: Literal["phone", "email", "both", "local"]
     password: str = Password
     full_name: str | None = Field(default=None, max_length=120)
     commune: str | None = None
@@ -60,6 +60,10 @@ class RegisterRequest(_Identity):
 
     @model_validator(mode="after")
     def _required_field(self):
+        if self.method == "both":
+            if not (self.phone and self.email):
+                raise ValueError("Les champs 'phone' et 'email' sont obligatoires pour une inscription par 'both'.")
+            return self
         field = {"phone": "phone", "email": "email", "local": "username"}[self.method]
         if not getattr(self, field):
             raise ValueError(f"Le champ '{field}' est obligatoire pour une inscription par '{self.method}'.")
@@ -138,8 +142,11 @@ class UserOut(BaseModel):
     email: str | None
     username: str | None
     full_name: str | None
+    avatar_url: str | None
     role: Role
     status: UserStatus
+    phone_verified: bool
+    email_verified: bool
     commune: str | None
     language: Language
     notification_channels: list[Channel]
@@ -161,6 +168,32 @@ class ProfileUpdate(BaseModel):
 class PasswordChange(BaseModel):
     current_password: str
     new_password: str = Password
+
+
+class PhoneAdd(BaseModel):
+    phone: str
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v):
+        n = normalize_phone(v)
+        if not n:
+            raise ValueError("Numéro de téléphone invalide (format international ou 8 chiffres burkinabè).")
+        return n
+
+
+class EmailAdd(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def _lower(cls, v):
+        return v.lower()
+
+
+class VerifyContactRequest(BaseModel):
+    channel: Literal["sms", "email"]
+    code: str = Field(pattern=r"^\d{6}$")
 
 
 class InternalAccountCreate(_Identity):

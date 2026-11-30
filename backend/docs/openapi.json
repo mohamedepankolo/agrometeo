@@ -12,7 +12,7 @@
           "Authentification"
         ],
         "summary": "Register",
-        "description": "Inscription grand public : par téléphone (code SMS), e-mail (code par e-mail) ou compte local.\n\nLe rôle attribué est toujours `grand_public` ; les rôles internes sont créés par un administrateur.\n\n**Accès :** Public.",
+        "description": "Inscription grand public : par téléphone (code SMS), e-mail (code par e-mail), les deux\n(un code par canal, chacun vérifiable indépendamment) ou compte local.\n\nLe rôle attribué est toujours `grand_public` ; les rôles internes sont créés par un administrateur.\n\n**Accès :** Public.",
         "operationId": "register_auth_register_post",
         "requestBody": {
           "content": {
@@ -54,7 +54,7 @@
           "Authentification"
         ],
         "summary": "Verify",
-        "description": "Valide le code reçu par SMS / e-mail et active le compte.\n\n**Accès :** Public.",
+        "description": "Valide le code reçu par SMS / e-mail et active le compte.\n\nSi le compte a reçu un code sur chaque canal (inscription par `both`), chaque canal se vérifie\nindépendamment avec son propre code : l'identifiant fourni (téléphone ou e-mail) détermine lequel.\n\n**Accès :** Public.",
         "operationId": "verify_auth_verify_post",
         "requestBody": {
           "content": {
@@ -96,7 +96,7 @@
           "Authentification"
         ],
         "summary": "Resend Code",
-        "description": "Renvoie un code. Réponse identique que le compte existe ou non (pas d'énumération de comptes).\n\n**Accès :** Public.",
+        "description": "Renvoie un code. Réponse identique que le compte existe ou non (pas d'énumération de comptes).\n\nFonctionne aussi sur un compte déjà actif si le canal visé par l'identifiant n'est pas encore\nvérifié (cas d'une inscription par `both` où l'autre canal reste à confirmer).\n\n**Accès :** Public.",
         "operationId": "resend_code_auth_resend_code_post",
         "requestBody": {
           "content": {
@@ -110,6 +110,90 @@
         },
         "responses": {
           "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/forgot-password": {
+      "post": {
+        "tags": [
+          "Authentification"
+        ],
+        "summary": "Forgot Password",
+        "description": "Démarre la réinitialisation : envoie un code par SMS ou e-mail (selon l'identifiant fourni).\n\nRéponse identique que le compte existe ou non, et quel que soit son état (pas d'énumération de\ncomptes). Uniquement pour les comptes téléphone/e-mail : un compte local (identifiant seul,\nsans contact) n'a pas de canal pour recevoir un code.\n\n**Accès :** Public.",
+        "operationId": "forgot_password_auth_forgot_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/reset-password": {
+      "post": {
+        "tags": [
+          "Authentification"
+        ],
+        "summary": "Reset Password",
+        "description": "Termine la réinitialisation : code reçu + nouveau mot de passe. Ferme toutes les sessions en cours.\n\n**Accès :** Public.",
+        "operationId": "reset_password_auth_reset_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -418,13 +502,226 @@
           "Profil"
         ],
         "summary": "Update Me",
-        "description": "Met à jour la commune, la langue préférée et le mode de réception des alertes.\n\n**Accès :** Connexion requise (tout utilisateur connecté).",
+        "description": "Met à jour le nom, la commune, la langue préférée et le mode de réception des alertes.\n\n**Accès :** Connexion requise (tout utilisateur connecté).",
         "operationId": "update_me_me_patch",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/me/avatar": {
+      "post": {
+        "tags": [
+          "Profil"
+        ],
+        "summary": "Upload Avatar",
+        "description": "Remplace la photo de profil. Taille et type réel du fichier vérifiés (pas seulement l'extension,\ncf. storage.save_upload) -- la précédente photo est écrasée, jamais accumulée.\n\n**Accès :** Connexion requise (tout utilisateur connecté).",
+        "operationId": "upload_avatar_me_avatar_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_avatar_me_avatar_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Profil"
+        ],
+        "summary": "Delete Avatar",
+        "description": "Retire la photo de profil (repli sur l'avatar par défaut côté app).\n\n**Accès :** Connexion requise (tout utilisateur connecté).",
+        "operationId": "delete_avatar_me_avatar_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/me/phone": {
+      "post": {
+        "tags": [
+          "Profil"
+        ],
+        "summary": "Add Phone",
+        "description": "Ajoute un numéro de téléphone au compte (en complément de l'e-mail, par ex.) et envoie un\ncode SMS à confirmer via `/me/verify-contact`. Refusé si le compte a déjà un téléphone.\n\n**Accès :** Connexion requise (tout utilisateur connecté).",
+        "operationId": "add_phone_me_phone_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/me/email": {
+      "post": {
+        "tags": [
+          "Profil"
+        ],
+        "summary": "Add Email",
+        "description": "Ajoute une adresse e-mail au compte (en complément du téléphone, par ex.) et envoie un\ncode e-mail à confirmer via `/me/verify-contact`. Refusé si le compte a déjà une adresse e-mail.\n\n**Accès :** Connexion requise (tout utilisateur connecté).",
+        "operationId": "add_email_me_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/me/verify-contact": {
+      "post": {
+        "tags": [
+          "Profil"
+        ],
+        "summary": "Verify Contact",
+        "description": "Confirme le code reçu pour le canal donné (après `/me/phone` ou `/me/email`, ou pour finir\nde vérifier le second canal fourni à l'inscription par `both`).\n\n**Accès :** Connexion requise (tout utilisateur connecté).",
+        "operationId": "verify_contact_me_verify_contact_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyContactRequest"
               }
             }
           },
@@ -3180,6 +3477,202 @@
         }
       }
     },
+    "/observations/incoming": {
+      "get": {
+        "tags": [
+          "Observations (Module 2)"
+        ],
+        "summary": "List Incoming Files",
+        "description": "Fichiers GeoJSON présents dans le dossier d'arrivée (`observations_incoming_dir`), pas\nencore forcément ingérés. Utile pour choisir le `filename` à passer à `POST /observations/ingest`.\n\n**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
+        "operationId": "list_incoming_files_observations_incoming_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "title": "Response List Incoming Files Observations Incoming Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/observations/ingest": {
+      "post": {
+        "tags": [
+          "Observations (Module 2)"
+        ],
+        "summary": "Ingest Observations",
+        "description": "Ingère un export GeoJSON (température, pluviométrie OU humidité -- déduit du contenu, pas\ndu nom de fichier) : crée les stations inconnues, met à jour les relevés du jour. Synchrone\n(fichier de quelques dizaines de Ko) : la réponse contient déjà le résultat, pas de suivi à\nrelire comme pour `POST /forecasts/ingest` (Module 3).\n\n**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
+        "operationId": "ingest_observations_observations_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObservationIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationIngestResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/observations/stations": {
+      "get": {
+        "tags": [
+          "Observations (Module 2)"
+        ],
+        "summary": "List Stations",
+        "description": "Référentiel des stations météo connues (créées au fil des imports). Public, comme les\nautres référentiels (zones, types d'alerte...).\n\n**Accès :** Public.",
+        "operationId": "list_stations_observations_stations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StationOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Stations Observations Stations Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/observations": {
+      "get": {
+        "tags": [
+          "Observations (Module 2)"
+        ],
+        "summary": "List Observations",
+        "description": "Relevés réels par station. Public, comme les autres contenus de référence.\n\nSans filtre, renvoie TOUS les relevés enregistrés (pas seulement les plus récents) : si\nplusieurs jours ont été ingérés, filtrer par `observed_date` ou trier côté client. Des\ncolonnes peuvent être `null` si cette station n'a pas encore reçu l'import correspondant\npour ce jour (température, pluviométrie, humidité importées séparément -- voir\nmodule2/README.md).\n\n**Accès :** Public.",
+        "operationId": "list_observations_observations_get",
+        "parameters": [
+          {
+            "name": "station_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Identifiant exact d'une station (voir GET /observations/stations)",
+              "title": "Station Id"
+            },
+            "description": "Identifiant exact d'une station (voir GET /observations/stations)"
+          },
+          {
+            "name": "station_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nom exact d'une station (ex. \"Kaya\"), insensible à la casse -- alternative à station_id",
+              "title": "Station Name"
+            },
+            "description": "Nom exact d'une station (ex. \"Kaya\"), insensible à la casse -- alternative à station_id"
+          },
+          {
+            "name": "observed_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "AAAA-MM-JJ",
+              "title": "Observed Date"
+            },
+            "description": "AAAA-MM-JJ"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StationObservationOut"
+                  },
+                  "title": "Response List Observations Observations Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/forecasts/incoming": {
       "get": {
         "tags": [
@@ -5354,6 +5847,21 @@
         ],
         "title": "Body_import_bulletin_bulletins_post"
       },
+      "Body_upload_avatar_me_avatar_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "Photo de profil (JPEG ou PNG)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_avatar_me_avatar_post"
+      },
       "Body_upload_image_alerts__alert_id__image_put": {
         "properties": {
           "file": {
@@ -6067,6 +6575,20 @@
         ],
         "title": "DeviceRegister"
       },
+      "EmailAdd": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "EmailAdd"
+      },
       "ForecastIngestRequest": {
         "properties": {
           "filename": {
@@ -6160,6 +6682,19 @@
           "finished_at"
         ],
         "title": "ForecastRunOut"
+      },
+      "ForgotPasswordRequest": {
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "title": "Identifier"
+          }
+        },
+        "type": "object",
+        "required": [
+          "identifier"
+        ],
+        "title": "ForgotPasswordRequest"
       },
       "HTTPValidationError": {
         "properties": {
@@ -6511,6 +7046,53 @@
         ],
         "title": "MessageResponse"
       },
+      "ObservationIngestRequest": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename",
+            "description": "Nom du fichier GeoJSON dans le dossier d'arrivée (observations_incoming_dir), ex. 'exporttemp.geojson'"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename"
+        ],
+        "title": "ObservationIngestRequest"
+      },
+      "ObservationIngestResult": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "temperature",
+              "pluviometrie",
+              "humidite"
+            ],
+            "title": "Kind"
+          },
+          "observed_date": {
+            "type": "string",
+            "title": "Observed Date"
+          },
+          "stations_created": {
+            "type": "integer",
+            "title": "Stations Created"
+          },
+          "stations_updated": {
+            "type": "integer",
+            "title": "Stations Updated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "observed_date",
+          "stations_created",
+          "stations_updated"
+        ],
+        "title": "ObservationIngestResult"
+      },
       "PasswordChange": {
         "properties": {
           "current_password": {
@@ -6530,6 +7112,19 @@
           "new_password"
         ],
         "title": "PasswordChange"
+      },
+      "PhoneAdd": {
+        "properties": {
+          "phone": {
+            "type": "string",
+            "title": "Phone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phone"
+        ],
+        "title": "PhoneAdd"
       },
       "PreventionOut": {
         "properties": {
@@ -6886,6 +7481,7 @@
             "enum": [
               "phone",
               "email",
+              "both",
               "local"
             ],
             "title": "Method"
@@ -6982,6 +7578,32 @@
           "identifier"
         ],
         "title": "ResendRequest"
+      },
+      "ResetPasswordRequest": {
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "title": "Identifier"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "title": "Code"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "New Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "identifier",
+          "code",
+          "new_password"
+        ],
+        "title": "ResetPasswordRequest"
       },
       "Role": {
         "type": "string",
@@ -7176,6 +7798,122 @@
           "progress"
         ],
         "title": "SmsPilotOut"
+      },
+      "StationObservationOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "station_id": {
+            "type": "string",
+            "title": "Station Id"
+          },
+          "station_name": {
+            "type": "string",
+            "title": "Station Name"
+          },
+          "observed_date": {
+            "type": "string",
+            "title": "Observed Date"
+          },
+          "temp_min_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp Min C"
+          },
+          "temp_max_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp Max C"
+          },
+          "humidity_min_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Humidity Min Pct"
+          },
+          "humidity_max_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Humidity Max Pct"
+          },
+          "rainfall_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rainfall Mm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "station_id",
+          "station_name",
+          "observed_date",
+          "temp_min_c",
+          "temp_max_c",
+          "humidity_min_pct",
+          "humidity_max_pct",
+          "rainfall_mm"
+        ],
+        "title": "StationObservationOut"
+      },
+      "StationOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "latitude": {
+            "type": "number",
+            "title": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "title": "Longitude"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "latitude",
+          "longitude"
+        ],
+        "title": "StationOut"
       },
       "TokenPair": {
         "properties": {
@@ -7472,11 +8210,30 @@
             ],
             "title": "Full Name"
           },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
           "status": {
             "$ref": "#/components/schemas/UserStatus"
+          },
+          "phone_verified": {
+            "type": "boolean",
+            "title": "Phone Verified"
+          },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified"
           },
           "commune": {
             "anyOf": [
@@ -7532,8 +8289,11 @@
           "email",
           "username",
           "full_name",
+          "avatar_url",
           "role",
           "status",
+          "phone_verified",
+          "email_verified",
           "commune",
           "language",
           "notification_channels",
@@ -7592,6 +8352,29 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VerifyContactRequest": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "sms",
+              "email"
+            ],
+            "title": "Channel"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "code"
+        ],
+        "title": "VerifyContactRequest"
       },
       "VerifyRequest": {
         "properties": {
@@ -8076,6 +8859,10 @@
     {
       "name": "Zones, carte et référentiels",
       "description": "Zones, carte des alertes par couleur, types d'alerte, messages de prévention."
+    },
+    {
+      "name": "Observations (Module 2)",
+      "description": "Ingestion des exports GeoJSON de stations météo de l'ANAM et relevés réels (température, pluviométrie, humidité)."
     },
     {
       "name": "Prévisions (Module 3)",

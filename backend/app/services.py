@@ -51,7 +51,8 @@ def issue_verification_code(db: Session, user: User, channel: str, respect_coold
         if last and (now - last.created_at) < timedelta(seconds=s.verification_resend_seconds):
             return False
 
-    db.execute(update(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.consumed.is_(False))
+    db.execute(update(VerificationCode).where(VerificationCode.user_id == user.id, VerificationCode.channel == channel,
+                                              VerificationCode.consumed.is_(False))
                .values(consumed=True))
     code = new_verification_code()
     db.add(VerificationCode(user_id=user.id, channel=channel, code_hash=hash_code(code),
@@ -79,7 +80,8 @@ def issue_password_reset_code(db: Session, user: User, channel: str) -> bool:
     if last and (now - last.created_at) < timedelta(seconds=s.verification_resend_seconds):
         return False
 
-    db.execute(update(PasswordResetCode).where(PasswordResetCode.user_id == user.id, PasswordResetCode.consumed.is_(False))
+    db.execute(update(PasswordResetCode).where(PasswordResetCode.user_id == user.id, PasswordResetCode.channel == channel,
+                                               PasswordResetCode.consumed.is_(False))
                .values(consumed=True))
     code = new_verification_code()
     db.add(PasswordResetCode(user_id=user.id, channel=channel, code_hash=hash_code(code),

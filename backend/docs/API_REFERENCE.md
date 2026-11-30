@@ -77,6 +77,28 @@ Appelable avec un token d'accès, ou avec le `setup_token` reçu à la connexion
 | `expires_in` | integer | oui |  |
 | `must_change_password` | boolean |  |  |
 
+### `POST /auth/forgot-password`
+
+Démarre la réinitialisation : envoie un code par SMS ou e-mail (selon l'identifiant fourni).
+
+Réponse identique que le compte existe ou non, et quel que soit son état (pas d'énumération de
+comptes). Uniquement pour les comptes téléphone/e-mail : un compte local (identifiant seul,
+sans contact) n'a pas de canal pour recevoir un code.
+
+**Accès :** Public.
+
+**Corps de la requête (JSON)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `identifier` | string | oui |  |
+
+**Réponse 202** : MessageResponse
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `message` | string | oui |  |
+
 ### `POST /auth/login`
 
 Connexion par téléphone, e-mail ou identifiant local + mot de passe.
@@ -151,7 +173,8 @@ après échange est traité comme un vol et ferme toutes les sessions du compte.
 
 ### `POST /auth/register`
 
-Inscription grand public : par téléphone (code SMS), e-mail (code par e-mail) ou compte local.
+Inscription grand public : par téléphone (code SMS), e-mail (code par e-mail), les deux
+(un code par canal, chacun vérifiable indépendamment) ou compte local.
 
 Le rôle attribué est toujours `grand_public` ; les rôles internes sont créés par un administrateur.
 
@@ -164,7 +187,7 @@ Le rôle attribué est toujours `grand_public` ; les rôles internes sont créé
 | `phone` | string (facultatif) |  |  |
 | `email` | string (email) (facultatif) |  |  |
 | `username` | string (facultatif) |  |  |
-| `method` | `phone` \| `email` \| `local` | oui |  |
+| `method` | `phone` \| `email` \| `both` \| `local` | oui |  |
 | `password` | string | oui |  |
 | `full_name` | string (facultatif) |  |  |
 | `commune` | string (facultatif) |  |  |
@@ -184,6 +207,9 @@ Le rôle attribué est toujours `grand_public` ; les rôles internes sont créé
 
 Renvoie un code. Réponse identique que le compte existe ou non (pas d'énumération de comptes).
 
+Fonctionne aussi sur un compte déjà actif si le canal visé par l'identifiant n'est pas encore
+vérifié (cas d'une inscription par `both` où l'autre canal reste à confirmer).
+
 **Accès :** Public.
 
 **Corps de la requête (JSON)**
@@ -198,9 +224,32 @@ Renvoie un code. Réponse identique que le compte existe ou non (pas d'énuméra
 |---|---|---|---|
 | `message` | string | oui |  |
 
+### `POST /auth/reset-password`
+
+Termine la réinitialisation : code reçu + nouveau mot de passe. Ferme toutes les sessions en cours.
+
+**Accès :** Public.
+
+**Corps de la requête (JSON)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `identifier` | string | oui |  |
+| `code` | string | oui |  |
+| `new_password` | string | oui |  |
+
+**Réponse 200** : MessageResponse
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `message` | string | oui |  |
+
 ### `POST /auth/verify`
 
 Valide le code reçu par SMS / e-mail et active le compte.
+
+Si le compte a reçu un code sur chaque canal (inscription par `both`), chaque canal se vérifie
+indépendamment avec son propre code : l'identifiant fourni (téléphone ou e-mail) détermine lequel.
 
 **Accès :** Public.
 
@@ -234,8 +283,11 @@ Profil de l'utilisateur connecté : commune, langue, canaux de notification, app
 | `email` | string (facultatif) | oui |  |
 | `username` | string (facultatif) | oui |  |
 | `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
 | `role` | Role | oui |  |
 | `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
 | `commune` | string (facultatif) | oui |  |
 | `language` | Language | oui |  |
 | `notification_channels` | liste de Channel | oui |  |
@@ -246,7 +298,7 @@ Profil de l'utilisateur connecté : commune, langue, canaux de notification, app
 
 ### `PATCH /me`
 
-Met à jour la commune, la langue préférée et le mode de réception des alertes.
+Met à jour le nom, la commune, la langue préférée et le mode de réception des alertes.
 
 **Accès :** Connexion requise (tout utilisateur connecté).
 
@@ -268,8 +320,109 @@ Met à jour la commune, la langue préférée et le mode de réception des alert
 | `email` | string (facultatif) | oui |  |
 | `username` | string (facultatif) | oui |  |
 | `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
 | `role` | Role | oui |  |
 | `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
+| `commune` | string (facultatif) | oui |  |
+| `language` | Language | oui |  |
+| `notification_channels` | liste de Channel | oui |  |
+| `totp_enabled` | boolean | oui |  |
+| `must_change_password` | boolean | oui |  |
+| `created_at` | string (date-time) | oui |  |
+| `last_login_at` | string (date-time) (facultatif) | oui |  |
+
+### `POST /me/avatar`
+
+Remplace la photo de profil. Taille et type réel du fichier vérifiés (pas seulement l'extension,
+cf. storage.save_upload) -- la précédente photo est écrasée, jamais accumulée.
+
+**Accès :** Connexion requise (tout utilisateur connecté).
+
+**Corps de la requête (multipart/form-data)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `file` | string | oui | Photo de profil (JPEG ou PNG) |
+
+**Réponse 200** : UserOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `phone` | string (facultatif) | oui |  |
+| `email` | string (facultatif) | oui |  |
+| `username` | string (facultatif) | oui |  |
+| `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
+| `role` | Role | oui |  |
+| `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
+| `commune` | string (facultatif) | oui |  |
+| `language` | Language | oui |  |
+| `notification_channels` | liste de Channel | oui |  |
+| `totp_enabled` | boolean | oui |  |
+| `must_change_password` | boolean | oui |  |
+| `created_at` | string (date-time) | oui |  |
+| `last_login_at` | string (date-time) (facultatif) | oui |  |
+
+### `DELETE /me/avatar`
+
+Retire la photo de profil (repli sur l'avatar par défaut côté app).
+
+**Accès :** Connexion requise (tout utilisateur connecté).
+
+**Réponse 200** : UserOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `phone` | string (facultatif) | oui |  |
+| `email` | string (facultatif) | oui |  |
+| `username` | string (facultatif) | oui |  |
+| `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
+| `role` | Role | oui |  |
+| `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
+| `commune` | string (facultatif) | oui |  |
+| `language` | Language | oui |  |
+| `notification_channels` | liste de Channel | oui |  |
+| `totp_enabled` | boolean | oui |  |
+| `must_change_password` | boolean | oui |  |
+| `created_at` | string (date-time) | oui |  |
+| `last_login_at` | string (date-time) (facultatif) | oui |  |
+
+### `POST /me/email`
+
+Ajoute une adresse e-mail au compte (en complément du téléphone, par ex.) et envoie un
+code e-mail à confirmer via `/me/verify-contact`. Refusé si le compte a déjà une adresse e-mail.
+
+**Accès :** Connexion requise (tout utilisateur connecté).
+
+**Corps de la requête (JSON)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `email` | string (email) | oui |  |
+
+**Réponse 200** : UserOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `phone` | string (facultatif) | oui |  |
+| `email` | string (facultatif) | oui |  |
+| `username` | string (facultatif) | oui |  |
+| `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
+| `role` | Role | oui |  |
+| `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
 | `commune` | string (facultatif) | oui |  |
 | `language` | Language | oui |  |
 | `notification_channels` | liste de Channel | oui |  |
@@ -296,6 +449,77 @@ Change le mot de passe et ferme toutes les sessions (reconnexion nécessaire).
 | Champ | Type | Obligatoire | Description |
 |---|---|---|---|
 | `message` | string | oui |  |
+
+### `POST /me/phone`
+
+Ajoute un numéro de téléphone au compte (en complément de l'e-mail, par ex.) et envoie un
+code SMS à confirmer via `/me/verify-contact`. Refusé si le compte a déjà un téléphone.
+
+**Accès :** Connexion requise (tout utilisateur connecté).
+
+**Corps de la requête (JSON)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `phone` | string | oui |  |
+
+**Réponse 200** : UserOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `phone` | string (facultatif) | oui |  |
+| `email` | string (facultatif) | oui |  |
+| `username` | string (facultatif) | oui |  |
+| `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
+| `role` | Role | oui |  |
+| `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
+| `commune` | string (facultatif) | oui |  |
+| `language` | Language | oui |  |
+| `notification_channels` | liste de Channel | oui |  |
+| `totp_enabled` | boolean | oui |  |
+| `must_change_password` | boolean | oui |  |
+| `created_at` | string (date-time) | oui |  |
+| `last_login_at` | string (date-time) (facultatif) | oui |  |
+
+### `POST /me/verify-contact`
+
+Confirme le code reçu pour le canal donné (après `/me/phone` ou `/me/email`, ou pour finir
+de vérifier le second canal fourni à l'inscription par `both`).
+
+**Accès :** Connexion requise (tout utilisateur connecté).
+
+**Corps de la requête (JSON)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `channel` | `sms` \| `email` | oui |  |
+| `code` | string | oui |  |
+
+**Réponse 200** : UserOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `phone` | string (facultatif) | oui |  |
+| `email` | string (facultatif) | oui |  |
+| `username` | string (facultatif) | oui |  |
+| `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
+| `role` | Role | oui |  |
+| `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
+| `commune` | string (facultatif) | oui |  |
+| `language` | Language | oui |  |
+| `notification_channels` | liste de Channel | oui |  |
+| `totp_enabled` | boolean | oui |  |
+| `must_change_password` | boolean | oui |  |
+| `created_at` | string (date-time) | oui |  |
+| `last_login_at` | string (date-time) (facultatif) | oui |  |
 
 ## Bulletins
 
@@ -1590,6 +1814,96 @@ Modifie une zone (ex. renseigner ses coordonnées ou son contour GeoJSON fournis
 
 **Réponse 204** : aucun contenu
 
+## Observations (Module 2)
+
+Ingestion des exports GeoJSON de stations météo de l'ANAM et relevés réels (température, pluviométrie, humidité).
+
+### `GET /observations`
+
+Relevés réels par station. Public, comme les autres contenus de référence.
+
+Sans filtre, renvoie TOUS les relevés enregistrés (pas seulement les plus récents) : si
+plusieurs jours ont été ingérés, filtrer par `observed_date` ou trier côté client. Des
+colonnes peuvent être `null` si cette station n'a pas encore reçu l'import correspondant
+pour ce jour (température, pluviométrie, humidité importées séparément -- voir
+module2/README.md).
+
+**Accès :** Public.
+
+**Paramètres**
+
+| Nom | Où | Obligatoire | Type | Description |
+|---|---|---|---|---|
+| `station_id` | query |  | string (facultatif) | Identifiant exact d'une station (voir GET /observations/stations) |
+| `station_name` | query |  | string (facultatif) | Nom exact d'une station (ex. "Kaya"), insensible à la casse -- alternative à station_id |
+| `observed_date` | query |  | string (facultatif) | AAAA-MM-JJ |
+
+**Réponse 200** : liste de StationObservationOut
+Liste de : StationObservationOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `station_id` | string | oui |  |
+| `station_name` | string | oui |  |
+| `observed_date` | string | oui |  |
+| `temp_min_c` | number (facultatif) | oui |  |
+| `temp_max_c` | number (facultatif) | oui |  |
+| `humidity_min_pct` | number (facultatif) | oui |  |
+| `humidity_max_pct` | number (facultatif) | oui |  |
+| `rainfall_mm` | number (facultatif) | oui |  |
+
+### `GET /observations/incoming`
+
+Fichiers GeoJSON présents dans le dossier d'arrivée (`observations_incoming_dir`), pas
+encore forcément ingérés. Utile pour choisir le `filename` à passer à `POST /observations/ingest`.
+
+**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).
+
+**Réponse 200** : liste de string
+Liste de : string
+
+### `POST /observations/ingest`
+
+Ingère un export GeoJSON (température, pluviométrie OU humidité -- déduit du contenu, pas
+du nom de fichier) : crée les stations inconnues, met à jour les relevés du jour. Synchrone
+(fichier de quelques dizaines de Ko) : la réponse contient déjà le résultat, pas de suivi à
+relire comme pour `POST /forecasts/ingest` (Module 3).
+
+**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).
+
+**Corps de la requête (JSON)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `filename` | string | oui | Nom du fichier GeoJSON dans le dossier d'arrivée (observations_incoming_dir), ex. 'exporttemp.geojson' |
+
+**Réponse 200** : ObservationIngestResult
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `kind` | `temperature` \| `pluviometrie` \| `humidite` | oui |  |
+| `observed_date` | string | oui |  |
+| `stations_created` | integer | oui |  |
+| `stations_updated` | integer | oui |  |
+
+### `GET /observations/stations`
+
+Référentiel des stations météo connues (créées au fil des imports). Public, comme les
+autres référentiels (zones, types d'alerte...).
+
+**Accès :** Public.
+
+**Réponse 200** : liste de StationOut
+Liste de : StationOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `name` | string | oui |  |
+| `latitude` | number | oui |  |
+| `longitude` | number | oui |  |
+
 ## Prévisions (Module 3)
 
 Ingestion des fichiers WRF (NetCDF) de l'ANAM et résumés journaliers par zone.
@@ -1964,8 +2278,11 @@ L'utilisateur devra changer son mot de passe initial à sa première connexion.
 | `email` | string (facultatif) | oui |  |
 | `username` | string (facultatif) | oui |  |
 | `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
 | `role` | Role | oui |  |
 | `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
 | `commune` | string (facultatif) | oui |  |
 | `language` | Language | oui |  |
 | `notification_channels` | liste de Channel | oui |  |
@@ -1993,8 +2310,11 @@ L'utilisateur devra changer son mot de passe initial à sa première connexion.
 | `email` | string (facultatif) | oui |  |
 | `username` | string (facultatif) | oui |  |
 | `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
 | `role` | Role | oui |  |
 | `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
 | `commune` | string (facultatif) | oui |  |
 | `language` | Language | oui |  |
 | `notification_channels` | liste de Channel | oui |  |
@@ -2024,8 +2344,11 @@ Valide un compte en attente (ex. compte local) ou réactive un compte désactiv�
 | `email` | string (facultatif) | oui |  |
 | `username` | string (facultatif) | oui |  |
 | `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
 | `role` | Role | oui |  |
 | `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
 | `commune` | string (facultatif) | oui |  |
 | `language` | Language | oui |  |
 | `notification_channels` | liste de Channel | oui |  |
@@ -2055,8 +2378,11 @@ Désactive un compte et ferme toutes ses sessions.
 | `email` | string (facultatif) | oui |  |
 | `username` | string (facultatif) | oui |  |
 | `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
 | `role` | Role | oui |  |
 | `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
 | `commune` | string (facultatif) | oui |  |
 | `language` | Language | oui |  |
 | `notification_channels` | liste de Channel | oui |  |
@@ -2108,8 +2434,11 @@ Réinitialise la 2FA (téléphone perdu) : l'utilisateur devra la reconfigurer �
 | `email` | string (facultatif) | oui |  |
 | `username` | string (facultatif) | oui |  |
 | `full_name` | string (facultatif) | oui |  |
+| `avatar_url` | string (facultatif) | oui |  |
 | `role` | Role | oui |  |
 | `status` | UserStatus | oui |  |
+| `phone_verified` | boolean | oui |  |
+| `email_verified` | boolean | oui |  |
 | `commune` | string (facultatif) | oui |  |
 | `language` | Language | oui |  |
 | `notification_channels` | liste de Channel | oui |  |

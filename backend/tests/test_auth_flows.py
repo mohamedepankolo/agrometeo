@@ -9,6 +9,10 @@ def _last_code():
     return notifications.OUTBOX[-1]["message"].split("est ")[1][:6]
 
 
+def _code_for(channel):
+    return next(m for m in reversed(notifications.OUTBOX) if m["channel"] == channel)["message"].split("est ")[1][:6]
+
+
 def _register_phone(client, phone="70123456", **extra):
     return client.post("/auth/register", json={"method": "phone", "phone": phone, "password": PASSWORD, **extra})
 
@@ -44,6 +48,69 @@ def test_register_by_email_then_verify(client):
     me = client.get("/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}).json()
     assert me["commune"] == "Kaya" and me["language"] == "mos"
     assert set(me["notification_channels"]) == {"push", "email"}
+
+
+def test_register_by_both_then_verify_each_channel_independently(client):
+    r = client.post("/auth/register", json={"method": "both", "phone": "70123456", "email": "jean@example.com",
+                                             "password": PASSWORD})
+    assert r.status_code == 201
+    assert r.json()["verification_channel"] == "both" and r.json()["status"] == "pending"
+    assert {m["channel"] for m in notifications.OUTBOX} == {"sms", "email"}
+
+    # le compte s'active dès qu'un seul des deux canaux est confirmé
+    assert client.post("/auth/verify", json={"identifier": "70123456", "code": _code_for("sms")}).status_code == 200
+    tokens = client.post("/auth/login", json={"identifier": "70123456", "password": PASSWORD}).json()["tokens"]
+    h = {"Authorization": f"Bearer {tokens['access_token']}"}
+    me = client.get("/me", headers=h).json()
+    assert me["status"] == "active" and me["phone_verified"] is True and me["email_verified"] is False
+
+    # l'autre canal reste à confirmer, avec son propre code (déjà envoyé à l'inscription)
+    assert client.post("/auth/verify", json={"identifier": "jean@example.com", "code": _code_for("sms")}).status_code == 400
+    assert client.post("/auth/verify", json={"identifier": "jean@example.com", "code": _code_for("email")}).status_code == 200
+    assert client.get("/me", headers=h).json()["email_verified"] is True
+
+
+def test_resend_code_works_for_unverified_second_channel_on_active_account(client):
+    client.post("/auth/register", json={"method": "both", "phone": "70123456", "email": "jean@example.com",
+                                        "password": PASSWORD})
+    client.post("/auth/verify", json={"identifier": "70123456", "code": _code_for("sms")})  # active via sms
+
+    r = client.post("/auth/resend-code", json={"identifier": "jean@example.com"})
+    assert r.status_code == 202
+    assert client.post("/auth/verify", json={"identifier": "jean@example.com", "code": _code_for("email")}).status_code == 200
+
+
+def test_add_phone_and_email_after_registration(client, make_user, session):
+    make_user(email="a@anam.bf")  # compte actif, e-mail déjà vérifié, pas de téléphone
+    h = session.headers("a@anam.bf")
+
+    assert client.get("/me", headers=h).json()["phone_verified"] is False  # pas de téléphone du tout
+    r = client.post("/me/phone", headers=h, json={"phone": "70123456"})
+    assert r.status_code == 200 and r.json()["phone"] == "+22670123456" and r.json()["phone_verified"] is False
+    assert notifications.OUTBOX[-1]["channel"] == "sms" and notifications.OUTBOX[-1]["to"] == "+22670123456"
+
+    # mauvais code refusé, bon code confirme le canal
+    assert client.post("/me/verify-contact", headers=h, json={"channel": "sms", "code": "000000"}).status_code == 400
+    assert client.post("/me/verify-contact", headers=h, json={"channel": "sms", "code": _code_for("sms")}).status_code == 200
+    assert client.get("/me", headers=h).json()["phone_verified"] is True
+
+    # un second téléphone est refusé : il faut déjà un canal vide
+    assert client.post("/me/phone", headers=h, json={"phone": "70999999"}).status_code == 409
+
+    # numéro déjà pris par un autre compte
+    make_user(phone="+22679999999")
+    assert client.post("/me/phone", headers=h, json={"phone": "79999999"}).status_code == 409
+
+
+def test_add_email_after_registration(client, make_user, session):
+    make_user(phone="+22670123456")  # compte actif, téléphone déjà vérifié, pas d'e-mail
+    h = session.headers("+22670123456")
+
+    r = client.post("/me/email", headers=h, json={"email": "Jean@Example.com"})
+    assert r.status_code == 200 and r.json()["email"] == "jean@example.com" and r.json()["email_verified"] is False
+    assert client.post("/me/verify-contact", headers=h, json={"channel": "email", "code": _code_for("email")}).status_code == 200
+    assert client.get("/me", headers=h).json()["email_verified"] is True
+    assert client.post("/me/email", headers=h, json={"email": "autre@example.com"}).status_code == 409
 
 
 def test_local_account_needs_admin_validation(client, make_user, session):
@@ -215,6 +282,50 @@ def test_profile_update(client, make_user, session):
     assert client.patch("/me", headers=h, json={"commune": "Paris"}).status_code == 422
     # ce compte n'a pas de téléphone : le canal SMS est refusé
     assert client.patch("/me", headers=h, json={"notification_channels": ["sms"]}).status_code == 422
+
+
+def test_profile_update_full_name(client, make_user, session):
+    make_user(email="a@anam.bf")
+    h = session.headers("a@anam.bf")
+    r = client.patch("/me", headers=h, json={"full_name": "Awa Traoré"})
+    assert r.status_code == 200 and r.json()["full_name"] == "Awa Traoré"
+
+
+# Plus petit PNG valide possible : seuls les 8 octets magiques comptent pour storage.save_upload
+_TINY_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+
+def test_avatar_upload_and_delete(client, make_user, session):
+    make_user(email="a@anam.bf")
+    h = session.headers("a@anam.bf")
+    assert client.get("/me", headers=h).json()["avatar_url"] is None
+
+    r = client.post("/me/avatar", headers=h, files={"file": ("photo.png", _TINY_PNG, "image/png")})
+    assert r.status_code == 200
+    url = r.json()["avatar_url"]
+    assert url is not None and url.endswith(".png")
+
+    # servie publiquement, sans authentification (comme n'importe quelle photo de profil)
+    served = client.get(url)
+    assert served.status_code == 200 and served.content == _TINY_PNG
+
+    # remplace la photo precedente, ne l'accumule pas
+    r2 = client.post("/me/avatar", headers=h, files={"file": ("photo2.jpg", b"\xff\xd8\xff" + b"\x00" * 16, "image/jpeg")})
+    assert r2.status_code == 200 and r2.json()["avatar_url"] != url
+    assert client.get(url).status_code == 404  # l'ancien fichier .png a été remplacé, pas gardé a cote
+
+    r3 = client.delete("/me/avatar", headers=h)
+    assert r3.status_code == 200 and r3.json()["avatar_url"] is None
+    assert client.get(r2.json()["avatar_url"]).status_code == 404
+
+    assert client.get("/media/avatars/compte-inexistant/avatar.png").status_code == 404
+
+
+def test_avatar_upload_rejects_non_image(client, make_user, session):
+    make_user(email="a@anam.bf")
+    h = session.headers("a@anam.bf")
+    r = client.post("/me/avatar", headers=h, files={"file": ("x.txt", b"pas une image", "text/plain")})
+    assert r.status_code == 415
 
 
 def test_profile_cannot_change_role(client, make_user, session):

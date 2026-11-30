@@ -91,9 +91,14 @@ def db():
 @pytest.fixture
 def make_user(db):
     def _make(role=Role.grand_public, *, email=None, phone=None, username=None, status=UserStatus.active,
-              commune=None, password=PASSWORD, channels=("push",), language=Language.fr):
+              commune=None, password=PASSWORD, channels=("push",), language=Language.fr,
+              phone_verified=None, email_verified=None):
+        # Par défaut, un contact fourni est considéré vérifié (comme un vrai compte actif) ; un test qui
+        # veut spécifiquement un canal non vérifié passe phone_verified=False / email_verified=False.
         user = User(email=email, phone=phone, username=username, password_hash=security.hash_password(password),
-                    role=role, status=status, commune=commune, notification_channels=list(channels), language=language)
+                    role=role, status=status, commune=commune, notification_channels=list(channels), language=language,
+                    phone_verified=bool(phone) if phone_verified is None else phone_verified,
+                    email_verified=bool(email) if email_verified is None else email_verified)
         db.add(user)
         db.commit()
         return user

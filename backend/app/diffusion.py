@@ -3,8 +3,9 @@
 Ciblage :
   - alerte avec zones  -> utilisateurs dont la commune figure dans `commune_names` d'au moins une des zones ;
   - alerte sans zone, bulletin, avis -> tous les utilisateurs actifs ;
-  - ensuite, seuls les canaux à la fois choisis par l'utilisateur (`notification_channels`) et activés
-    pour ce type de contenu dans les paramètres (`diffusion.channels`) sont utilisés ;
+  - ensuite, seuls les canaux à la fois choisis par l'utilisateur (`notification_channels`), activés
+    pour ce type de contenu dans les paramètres (`diffusion.channels`) et vérifiés sur le compte
+    (`phone_verified`/`email_verified`) sont utilisés ;
   - WhatsApp : numéros de `diffusion.whatsapp_recipients` (pas les utilisateurs individuels).
 """
 
@@ -51,9 +52,9 @@ def _plan(db: Session, content_type: str, content) -> list[tuple[User | None, st
     plan: list[tuple[User | None, str, str]] = []
     for user in target_users(db, content_type, content):
         wanted = set(user.notification_channels or []) & enabled
-        if "sms" in wanted and user.phone:
+        if "sms" in wanted and user.phone and user.phone_verified:
             plan.append((user, "sms", user.phone))
-        if "email" in wanted and user.email:
+        if "email" in wanted and user.email and user.email_verified:
             plan.append((user, "email", user.email))
         if "push" in wanted:
             for token in db.scalars(select(DeviceToken.token).where(DeviceToken.user_id == user.id)):

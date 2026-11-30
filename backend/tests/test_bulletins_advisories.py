@@ -68,6 +68,26 @@ def test_bulletin_latest_is_the_most_recent_by_issue_date(client, staff):
     assert [b["id"] for b in client.get("/bulletins").json()["items"]] == [new, old]
 
 
+def test_bulletin_list_filters_by_date(client, staff):
+    old = _import(client, staff).json()["id"]
+    new = _import(client, staff).json()["id"]
+    from app import db as dbmod
+    from app.models_content import Bulletin
+
+    s = dbmod.new_session()
+    s.get(Bulletin, old).issued_at = datetime(2026, 9, 1, 12)
+    s.get(Bulletin, new).issued_at = datetime(2026, 9, 20, 12)
+    s.commit()
+    s.close()
+    for bid in (old, new):
+        client.post(f"/bulletins/{bid}/publish", headers=staff(), params={"broadcast": False})
+
+    r = client.get("/bulletins", params={"date": "2026-09-01"})
+    assert r.status_code == 200 and [b["id"] for b in r.json()["items"]] == [old]
+    assert client.get("/bulletins", params={"date": "2000-01-01"}).json()["total"] == 0
+    assert client.get("/bulletins", params={"date": "pas-une-date"}).status_code == 422
+
+
 def test_bulletin_rejects_bad_files(client, staff):
     assert _import(client, staff, b"ceci n'est pas un pdf").status_code == 415
     assert _import(client, staff, b"%PDF-1.4 contenu invalide").status_code == 422

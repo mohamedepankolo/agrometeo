@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date as _date
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TypeVar
 
@@ -49,6 +50,17 @@ def require_visible(user: User | None, content_status: ContentStatus) -> None:
     """Un contenu non publié est invisible (404, pas 403) pour qui n'a pas les droits de gestion."""
     if content_status != ContentStatus.published and not has_permission(user, "content:manage"):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Ressource introuvable.")
+
+
+def day_range(iso_date: str) -> tuple[datetime, datetime]:
+    """'AAAA-MM-JJ' -> bornes [début, fin) du jour (datetime naïfs), pour filtrer une colonne
+    DateTime sur une journée entière. Lève 422 si le format est invalide."""
+    try:
+        day = _date.fromisoformat(iso_date)
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Date invalide (attendu AAAA-MM-JJ).") from None
+    start = datetime(day.year, day.month, day.day)
+    return start, start + timedelta(days=1)
 
 
 def parse_fr_date(text: str | None) -> datetime | None:

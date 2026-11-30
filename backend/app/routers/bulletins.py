@@ -18,7 +18,7 @@ from ..models_content import Bulletin, ContentStatus, MediaStatus
 from ..rbac import get_optional_user, require_permission
 from ..schemas_content import BroadcastOut, BulletinList, BulletinOut, BulletinUpdate, ShareKit
 from ..seed import get_setting
-from .common import get_or_404, parse_fr_date, require_visible, status_filter
+from .common import day_range, get_or_404, parse_fr_date, require_visible, status_filter
 
 router = APIRouter(prefix="/bulletins", tags=["Bulletins"])
 
@@ -26,6 +26,8 @@ router = APIRouter(prefix="/bulletins", tags=["Bulletins"])
 @router.get("", response_model=BulletinList)
 def list_bulletins(
     status_: Literal["published", "draft", "archived", "all"] = Query(default="published", alias="status"),
+    date: str | None = Query(default=None, description="AAAA-MM-JJ : uniquement le bulletin émis ce jour-là "
+                                                        "(retrouver un bulletin d'un jour passé sans parcourir toute la liste)"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     user: User | None = Depends(get_optional_user),
@@ -36,6 +38,9 @@ def list_bulletins(
     stmt = select(Bulletin)
     if wanted:
         stmt = stmt.where(Bulletin.status == wanted)
+    if date:
+        start, end = day_range(date)
+        stmt = stmt.where(Bulletin.issued_at >= start, Bulletin.issued_at < end)
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = db.scalars(stmt.order_by(func.coalesce(Bulletin.issued_at, Bulletin.created_at).desc()).limit(limit).offset(offset)).all()
     return BulletinList(total=total, items=[bulletin_out(db, b) for b in rows])

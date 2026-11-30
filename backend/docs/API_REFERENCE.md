@@ -536,6 +536,7 @@ Bulletins, du plus récent au plus ancien. Sans droits de gestion : uniquement l
 | Nom | Où | Obligatoire | Type | Description |
 |---|---|---|---|---|
 | `status` | query |  | `published` \| `draft` \| `archived` \| `all` |  |
+| `date` | query |  | string (facultatif) | AAAA-MM-JJ : uniquement le bulletin émis ce jour-là (retrouver un bulletin d'un jour passé sans parcourir toute la liste) |
 | `limit` | query |  | integer |  |
 | `offset` | query |  | integer |  |
 

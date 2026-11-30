@@ -1737,6 +1737,24 @@
             }
           },
           {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "AAAA-MM-JJ : uniquement le bulletin émis ce jour-là (retrouver un bulletin d'un jour passé sans parcourir toute la liste)",
+              "title": "Date"
+            },
+            "description": "AAAA-MM-JJ : uniquement le bulletin émis ce jour-là (retrouver un bulletin d'un jour passé sans parcourir toute la liste)"
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,

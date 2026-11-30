@@ -28,7 +28,7 @@ from ..schemas_content import (
     ShareKit,
 )
 from ..seed import get_setting
-from .common import get_or_404, require_visible, status_filter
+from .common import day_range, get_or_404, require_visible, status_filter
 
 router = APIRouter(prefix="/alerts", tags=["Alertes"])
 
@@ -74,6 +74,8 @@ def preview_text(body: AlertPreviewRequest, _: User = Depends(require_permission
 def list_alerts(
     status_: Literal["published", "draft", "cancelled", "all"] = Query(default="published", alias="status"),
     active_only: bool = Query(default=False, description="Seulement les alertes non expirées"),
+    date: str | None = Query(default=None, description="AAAA-MM-JJ : uniquement l'alerte publiée (ou créée, "
+                                                        "si brouillon) ce jour-là"),
     type_code: str | None = None,
     zone_id: str | None = None,
     limit: int = Query(default=20, ge=1, le=100),
@@ -89,6 +91,10 @@ def list_alerts(
     if active_only:
         stmt = stmt.where(Alert.status == ContentStatus.published,
                           or_(Alert.valid_until.is_(None), Alert.valid_until > utcnow()))
+    if date:
+        start, end = day_range(date)
+        day_col = func.coalesce(Alert.published_at, Alert.created_at)
+        stmt = stmt.where(day_col >= start, day_col < end)
     if type_code:
         stmt = stmt.join(AlertType, AlertType.id == Alert.alert_type_id).where(AlertType.code == type_code)
     if zone_id:

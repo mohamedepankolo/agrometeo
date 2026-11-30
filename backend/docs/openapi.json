@@ -2360,6 +2360,24 @@
             "description": "Seulement les alertes non expirées"
           },
           {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "AAAA-MM-JJ : uniquement l'alerte publiée (ou créée, si brouillon) ce jour-là",
+              "title": "Date"
+            },
+            "description": "AAAA-MM-JJ : uniquement l'alerte publiée (ou créée, si brouillon) ce jour-là"
+          },
+          {
             "name": "type_code",
             "in": "query",
             "required": false,

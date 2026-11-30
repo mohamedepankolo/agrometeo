@@ -127,6 +127,26 @@ def test_map_takes_highest_level_and_national_alerts(client, staff):
     assert [n["type_code"] for n in m["national_alerts"]] == ["chaleur"]
 
 
+def test_alert_list_filters_by_date(client, staff, db):
+    from datetime import datetime
+
+    old = _new_alert(client, staff, ("Kaya",), level="jaune")["id"]
+    new = _new_alert(client, staff, ("Ziniaré",), level="jaune")["id"]
+    for aid in (old, new):
+        client.post(f"/alerts/{aid}/publish", headers=staff(), params={"broadcast": False})
+
+    from app.models_content import Alert
+    s = db
+    s.get(Alert, old).published_at = datetime(2026, 9, 1, 12)
+    s.get(Alert, new).published_at = datetime(2026, 9, 20, 12)
+    s.commit()
+
+    r = client.get("/alerts", params={"date": "2026-09-01"})
+    assert r.status_code == 200 and [a["id"] for a in r.json()["items"]] == [old]
+    assert client.get("/alerts", params={"date": "2000-01-01"}).json()["total"] == 0
+    assert client.get("/alerts", params={"date": "pas-une-date"}).status_code == 422
+
+
 def test_expired_alert_leaves_the_map(client, staff, db):
     a = _new_alert(client, staff, ("Kaya",), level="rouge", valid_until="2000-01-01T00:00:00")
     client.post(f"/alerts/{a['id']}/publish", headers=staff(), params={"broadcast": False})

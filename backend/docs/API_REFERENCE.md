@@ -830,6 +830,7 @@ Liste des alertes, les plus récentes d'abord. Sans droits de gestion : uniqueme
 |---|---|---|---|---|
 | `status` | query |  | `published` \| `draft` \| `cancelled` \| `all` |  |
 | `active_only` | query |  | boolean | Seulement les alertes non expirées |
+| `date` | query |  | string (facultatif) | AAAA-MM-JJ : uniquement l'alerte publiée (ou créée, si brouillon) ce jour-là |
 | `type_code` | query |  | string (facultatif) |  |
 | `zone_id` | query |  | string (facultatif) |  |
 | `limit` | query |  | integer |  |

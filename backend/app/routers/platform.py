@@ -11,7 +11,7 @@ from .. import storage
 from ..config import get_settings
 from ..db import get_db
 from ..models import COMMUNES, User
-from ..models_content import Alert, Bulletin, ContentStatus, DeviceToken, UsageEvent
+from ..models_content import Alert, Bulletin, ContentStatus, DeviceToken, ExternalDocument, Partner, UsageEvent
 from ..rbac import (
     PERMISSION_LABELS,
     ROLE_LABELS,
@@ -69,13 +69,14 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
     Les URLs à utiliser sont fournies dans les champs `media` / `image_url` / `pdf_url` des contenus."""
     not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Fichier introuvable.")
     parts = path.split("/")
-    if len(parts) < 3 or parts[0] not in {"alerts", "bulletins", "avatars"}:
+    if len(parts) < 3 or parts[0] not in {"alerts", "bulletins", "avatars", "partners", "external_documents"}:
         raise not_found
-    if parts[0] == "avatars":
-        # Photo de profil : pas de notion de brouillon/publié (contrairement aux alertes/bulletins) --
-        # publique dès l'envoi, comme un avatar sur n'importe quelle appli. Juste vérifier que le compte existe
-        # encore (évite de servir un avatar orphelin après suppression du compte).
-        if db.get(User, parts[1]) is None:
+    if parts[0] in ("avatars", "partners", "external_documents"):
+        # Pas de notion de brouillon/publié pour ces 3 : avatar public dès l'envoi, logo de partenaire
+        # public dès l'envoi, document externe public dès l'ingestion (publication automatique du
+        # scraper, voir ExternalDocument). Juste vérifier que la ligne existe encore.
+        model = {"avatars": User, "partners": Partner, "external_documents": ExternalDocument}[parts[0]]
+        if db.get(model, parts[1]) is None:
             raise not_found
     else:
         row = db.get(Alert if parts[0] == "alerts" else Bulletin, parts[1])

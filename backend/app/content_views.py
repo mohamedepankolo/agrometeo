@@ -15,6 +15,8 @@ from .models_content import (
     AlertZone,
     Bulletin,
     ContentStatus,
+    ExternalDocument,
+    Partner,
     PreventionMessage,
     Zone,
 )
@@ -22,6 +24,7 @@ from .schemas_content import (
     AlertOut,
     AlertTypeOut,
     BulletinOut,
+    ExternalDocumentOut,
     MediaFiles,
     MediaInfo,
     PreventionOut,
@@ -79,8 +82,19 @@ def alert_out(db: Session, alert: Alert, staff: bool = False) -> AlertOut:
 
 
 def bulletin_out(db: Session, b: Bulletin) -> BulletinOut:
+    partner_name = db.get(Partner, b.partner_id).name if b.partner_id else None
     return BulletinOut(
-        id=b.id, title=b.title, date_text=b.date_text, issued_at=b.issued_at, status=b.status, parsed=b.parsed,
+        id=b.id, title=b.title, bulletin_type=b.bulletin_type, partner_id=b.partner_id, partner_name=partner_name,
+        date_text=b.date_text, issued_at=b.issued_at, status=b.status, parsed=b.parsed,
         texts=b.texts, pdf_url=storage.media_url(b.pdf_path), media=media_info(b), created_at=b.created_at,
         published_at=b.published_at, source=source_citation(db),
+    )
+
+
+def external_document_out(doc: ExternalDocument) -> ExternalDocumentOut:
+    return ExternalDocumentOut(
+        id=doc.id, source_type=doc.source_type, source_url=doc.source_url, title=doc.title,
+        published_label=doc.published_label, issued_at=doc.issued_at,
+        pdf_url=storage.media_url(doc.pdf_path), parsed=doc.parsed, partner_id=doc.partner_id,
+        status=doc.status.value, promoted_bulletin_id=doc.promoted_bulletin_id, created_at=doc.created_at,
     )

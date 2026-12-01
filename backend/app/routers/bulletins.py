@@ -5,22 +5,32 @@ from __future__ import annotations
 import shutil
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import diffusion, media_jobs, messages, storage
-from .. import module1_bridge as bridge
 from ..content_views import bulletin_out
 from ..db import get_db
 from ..models import User, utcnow
-from ..models_content import Bulletin, ContentStatus, MediaStatus
+from ..models_content import Bulletin, ContentStatus, MediaStatus, Partner
 from ..rbac import get_optional_user, require_permission
-from ..schemas_content import BroadcastOut, BulletinList, BulletinOut, BulletinUpdate, ShareKit
+from ..scraping import types as bulletin_types
+from ..scraping.errors import BulletinFormatError
+from ..schemas_content import BroadcastOut, BulletinList, BulletinOut, BulletinTypeOut, BulletinUpdate, ShareKit
 from ..seed import get_setting
 from .common import day_range, get_or_404, parse_fr_date, require_visible, status_filter
 
 router = APIRouter(prefix="/bulletins", tags=["Bulletins"])
+
+
+@router.get("/types", response_model=list[BulletinTypeOut])
+def list_bulletin_types():
+    """Types utilisables pour `bulletin_type` sur `POST /bulletins` (dropdown "type" du back-office) ;
+    défaut : `bulletin-quotidien`. Les autres types de la taxonomie partagée (voir
+    `app/scraping/types.py`) existent côté scraper mais ne sont pas encore proposés ici."""
+    return [BulletinTypeOut(slug=slug, label_fr=bulletin_types.TYPES[slug].label_fr)
+            for slug in bulletin_types.MANUAL_TYPES]
 
 
 @router.get("", response_model=BulletinList)
@@ -66,35 +76,48 @@ def get_bulletin(bulletin_id: str, user: User | None = Depends(get_optional_user
 
 @router.post("", response_model=BulletinOut, status_code=status.HTTP_201_CREATED)
 def import_bulletin(background: BackgroundTasks, file: UploadFile = File(description="Bulletin PDF de l'ANAM"),
+                    bulletin_type: str = Form(default=bulletin_types.DEFAULT_TYPE,
+                                              description="Type du bulletin (voir GET /bulletins/types) ; "
+                                                          "par défaut \"bulletin-quotidien\""),
+                    partner_id: str | None = Form(default=None,
+                                                  description="Partenaire associé (voir GET /partners) ; "
+                                                              "absent = bulletin général, sans partenaire"),
                     user: User = Depends(require_permission("content:manage")), db: Session = Depends(get_db)):
-    """Importe un bulletin PDF : extraction immédiate du texte, puis génération en arrière-plan des 3 audios
-    et 3 vidéos (1 à 3 minutes : relire le bulletin jusqu'à `media.status` = `ready`). Le bulletin reste en
-    brouillon jusqu'à `POST /bulletins/{id}/publish`."""
-    bulletin = Bulletin(title="Bulletin agrométéorologique", created_by=user.id)
+    """Importe un bulletin PDF : vérifie que son contenu correspond au `bulletin_type` choisi (sinon 422),
+    extrait le texte, puis génère en arrière-plan les 3 audios et 3 vidéos (1 à 3 minutes : relire le
+    bulletin jusqu'à `media.status` = `ready`). Le bulletin reste en brouillon jusqu'à `POST /bulletins/{id}/publish`."""
+    if bulletin_type not in bulletin_types.MANUAL_TYPES:
+        raise HTTPException(422, f"Type de bulletin inconnu ou pas encore pris en charge ici : {bulletin_type!r} "
+                                 f"(voir GET /bulletins/types).")
+    if partner_id and db.get(Partner, partner_id) is None:
+        raise HTTPException(422, "Partenaire introuvable.")
+
+    bulletin = Bulletin(title="Bulletin agrométéorologique", bulletin_type=bulletin_type,
+                        partner_id=partner_id, created_by=user.id)
     db.add(bulletin)
     db.flush()
+    pdf_dir = storage.content_dir("bulletins", bulletin.id)
     try:
-        pdf = storage.save_upload(file, storage.content_dir("bulletins", bulletin.id), "bulletin", "pdf")
-        parsed = bridge.parse_bulletin_pdf(pdf)
+        pdf = storage.save_upload(file, pdf_dir, "bulletin", "pdf")
+        parsed = bulletin_types.get_parser(bulletin_type).parse(pdf)
     except HTTPException:
         db.rollback()
-        shutil.rmtree(storage.content_dir("bulletins", bulletin.id), ignore_errors=True)
+        shutil.rmtree(pdf_dir, ignore_errors=True)
         raise
+    except (BulletinFormatError, NotImplementedError) as exc:
+        db.rollback()
+        shutil.rmtree(pdf_dir, ignore_errors=True)
+        raise HTTPException(422, str(exc)) from None
     except Exception:  # noqa: BLE001
         db.rollback()
-        shutil.rmtree(storage.content_dir("bulletins", bulletin.id), ignore_errors=True)
-        raise HTTPException(422,
-                            "Ce PDF n'a pas pu être lu comme un bulletin de l'ANAM.") from None
-    if not parsed["observed"] and not parsed["forecast"]:
-        db.rollback()
-        shutil.rmtree(storage.content_dir("bulletins", bulletin.id), ignore_errors=True)
-        raise HTTPException(422, "Aucune section « temps observé » ni « prévisions » reconnue dans ce PDF.")
+        shutil.rmtree(pdf_dir, ignore_errors=True)
+        raise HTTPException(422, "Ce PDF n'a pas pu être lu.") from None
 
     bulletin.pdf_path = storage.rel(pdf)
     bulletin.parsed = parsed
-    bulletin.date_text = parsed["date_text"]
-    bulletin.issued_at = parse_fr_date(parsed["date_text"])
-    bulletin.title = f"Bulletin agrométéorologique - {parsed['date_text']}" if parsed["date_text"] else bulletin.title
+    bulletin.date_text = parsed.get("date_text")
+    bulletin.issued_at = parse_fr_date(parsed.get("date_text"))
+    bulletin.title = f"Bulletin agrométéorologique - {parsed['date_text']}" if parsed.get("date_text") else bulletin.title
     bulletin.media_status = MediaStatus.processing
     db.commit()
     background.add_task(media_jobs.run_bulletin_media, bulletin.id)

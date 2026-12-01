@@ -19,9 +19,11 @@ from .routers import (
     backoffice,
     bulletins,
     dev,
+    external_documents,
     forecasts,
     me,
     observations,
+    partners,
     platform,
     reference,
 )
@@ -73,6 +75,25 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="ANAM-BF - API de la plateforme agrométéo", description=DESCRIPTION, version="1.0.0",
               openapi_tags=TAGS, lifespan=lifespan)
 
+
+class ForwardedPrefixMiddleware:
+    """Honore l'en-tête X-Forwarded-Prefix posé par un reverse proxy qui retire un préfixe
+    d'URL (ex. /api/) avant de transmettre la requête. Sans ça, Swagger UI et l'OpenAPI
+    générés pointent vers la racine du site au lieu du préfixe, et cassent derrière un tel proxy."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            prefix = dict(scope["headers"]).get(b"x-forwarded-prefix")
+            if prefix:
+                scope["root_path"] = prefix.decode()
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(ForwardedPrefixMiddleware)
+
 _settings = get_settings()
 if _settings.cors_origin_list:
     app.add_middleware(CORSMiddleware, allow_origins=_settings.cors_origin_list, allow_credentials=False,
@@ -90,7 +111,8 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-_routers = [auth, me, platform, reference, bulletins, alerts, advisories, observations, forecasts, admin, backoffice]
+_routers = [auth, me, platform, reference, bulletins, alerts, advisories, observations, forecasts, admin, backoffice,
+           partners, external_documents]
 if _settings.dev_tools:
     _routers.append(dev)
 for module in _routers:

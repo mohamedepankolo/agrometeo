@@ -1,0 +1,136 @@
+from conftest import SAMPLES
+
+DECADAIRE_PDF = (SAMPLES / "Bulletin_today.pdf").read_bytes()
+QUOTIDIEN_PDF = (SAMPLES / "Bulletin_quotidien_sample.pdf").read_bytes()
+
+
+# ------------------------------------------------------------ partenaires
+def test_partner_crud(client, staff):
+    r = client.post("/partners", headers=staff(), data={"name": "Reclim"})
+    assert r.status_code == 201, r.text
+    partner = r.json()
+    assert partner["name"] == "Reclim" and partner["logo_url"] is None and partner["description"] is None
+
+    assert client.post("/partners", headers=staff(), data={"name": "Reclim"}).status_code == 409
+
+    listed = client.get("/partners").json()
+    assert any(p["id"] == partner["id"] for p in listed)
+
+    r = client.patch(f"/partners/{partner['id']}", headers=staff(), json={"description": "Projet ANAM/Reclim"})
+    assert r.status_code == 200 and r.json()["description"] == "Projet ANAM/Reclim"
+
+    assert client.delete(f"/partners/{partner['id']}", headers=staff()).status_code == 204
+    assert not any(p["id"] == partner["id"] for p in client.get("/partners").json())
+
+
+# ------------------------------------------------------------ type/partenaire sur POST /bulletins
+def test_bulletin_types_endpoint_lists_manual_types(client):
+    types_ = {t["slug"] for t in client.get("/bulletins/types").json()}
+    assert types_ == {"bulletin-quotidien", "bulletin-hebdomadaire",
+                      "bulletin-agrometeologique-decadaire", "bulletin-mensuel"}
+
+
+def test_bulletin_wrong_type_for_content_is_rejected(client, staff):
+    """Un PDF décadaire envoyé avec bulletin_type=quotidien (mauvaise sélection) -> 422, rien de créé."""
+    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", DECADAIRE_PDF, "application/pdf")},
+                    data={"bulletin_type": "bulletin-quotidien"})
+    assert r.status_code == 422
+    assert client.get("/bulletins?status=all", headers=staff()).json()["total"] == 0
+
+
+def test_bulletin_defaults_to_quotidien_and_general_partner(client, staff):
+    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", QUOTIDIEN_PDF, "application/pdf")})
+    assert r.status_code == 201, r.text
+    b = r.json()
+    assert b["bulletin_type"] == "bulletin-quotidien"
+    assert b["partner_id"] is None and b["partner_name"] is None
+    assert b["parsed"]["observed"] and b["parsed"]["forecast"]
+
+    full = client.get(f"/bulletins/{b['id']}", headers=staff()).json()
+    assert full["media"]["status"] == "ready"
+
+
+def test_bulletin_with_partner(client, staff):
+    partner_id = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()["id"]
+    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", DECADAIRE_PDF, "application/pdf")},
+                    data={"bulletin_type": "bulletin-agrometeologique-decadaire", "partner_id": partner_id})
+    assert r.status_code == 201, r.text
+    assert r.json()["partner_id"] == partner_id and r.json()["partner_name"] == "Reclim"
+
+
+def test_bulletin_unknown_partner_rejected(client, staff):
+    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", QUOTIDIEN_PDF, "application/pdf")},
+                    data={"partner_id": "not-a-real-id"})
+    assert r.status_code == 422
+
+
+def test_bulletin_type_not_yet_implemented_gives_clear_422(client, staff):
+    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", QUOTIDIEN_PDF, "application/pdf")},
+                    data={"bulletin_type": "bulletin-hebdomadaire"})
+    assert r.status_code == 422
+    assert "pas encore écrit" in r.json()["detail"]
+
+
+# ------------------------------------------------------------ scraper (POST /external-documents/ingest)
+def _ingest(client, staff, *, source_type, content, source_url="https://meteoburkina.bf/x/", title="Bulletin"):
+    return client.post("/external-documents/ingest", headers=staff(),
+                       files={"file": ("doc.pdf", content, "application/pdf")},
+                       data={"source_type": source_type, "source_url": source_url, "title": title})
+
+
+def test_ingest_speakable_type_promotes_a_bulletin(client, staff):
+    r = _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF)
+    assert r.status_code == 201, r.text
+    doc = r.json()
+    assert doc["status"] == "promoted" and doc["promoted_bulletin_id"]
+
+    bulletin = client.get(f"/bulletins/{doc['promoted_bulletin_id']}").json()
+    assert bulletin["status"] == "published"  # publication automatique, pas de brouillon
+    assert bulletin["bulletin_type"] == "bulletin-quotidien"
+    assert bulletin["partner_id"] is None
+
+
+def test_ingest_dedup_by_source_url(client, staff):
+    url = "https://meteoburkina.bf/produits/bulletin-quotidien/même-bulletin/"
+    assert _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url=url).status_code == 201
+    assert _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url=url).status_code == 409
+
+
+def test_ingest_report_type_does_not_create_bulletin(client, staff):
+    # type "rapport" : pas de narration/audio/vidéo attendue, juste du texte brut suffisamment long
+    long_text_pdf = QUOTIDIEN_PDF  # texte réel, > 50 caractères une fois extrait : suffit pour ce garde-fou
+    r = _ingest(client, staff, source_type="climat-du-burkina-faso", content=long_text_pdf)
+    assert r.status_code == 201, r.text
+    doc = r.json()
+    assert doc["status"] == "new" and doc["promoted_bulletin_id"] is None
+    assert doc["parsed"]["body"]
+
+
+def test_ingest_guard_rejects_test_titles(client, staff):
+    r = _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF,
+               title="test bug")
+    assert r.status_code == 201, r.text  # ingéré (pas d'erreur HTTP) mais écarté en interne
+    doc = r.json()
+    assert doc["status"] == "failed"
+    # jamais exposé publiquement
+    assert client.get("/external-documents").json()["total"] == 0
+    assert client.get(f"/external-documents/{doc['id']}").status_code == 404
+
+
+def test_external_documents_list_and_filter(client, staff):
+    _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url="https://x/1")
+    _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF, source_url="https://x/2")
+
+    all_docs = client.get("/external-documents").json()
+    assert all_docs["total"] == 2
+    only_quotidien = client.get("/external-documents", params={"source_type": "bulletin-quotidien"}).json()
+    assert only_quotidien["total"] == 1 and only_quotidien["items"][0]["source_type"] == "bulletin-quotidien"
+
+
+def test_latest_source_url_for_cron_script(client, staff):
+    assert client.get("/external-documents/latest", headers=staff(),
+                      params={"source_type": "bulletin-quotidien"}).json() is None
+    url = "https://meteoburkina.bf/produits/bulletin-quotidien/un-bulletin/"
+    _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url=url)
+    assert client.get("/external-documents/latest", headers=staff(),
+                      params={"source_type": "bulletin-quotidien"}).json() == url

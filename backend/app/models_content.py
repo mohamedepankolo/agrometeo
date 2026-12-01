@@ -114,16 +114,31 @@ class AlertZone(Base):
     zone_id: Mapped[str] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"), index=True)
 
 
+class Partner(Base):
+    """Partenaire associé à un bulletin (ex. Reclim) -- facultatif : un bulletin sans partenaire
+    est un bulletin "Général" (ANAM seule), `Bulletin.partner_id` reste alors à None."""
+
+    __tablename__ = "partners"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    logo_path: Mapped[str | None] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Bulletin(Base):
     __tablename__ = "bulletins"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     title: Mapped[str] = mapped_column(String(200))
+    bulletin_type: Mapped[str] = mapped_column(String(60), default="bulletin-quotidien", index=True)
+    partner_id: Mapped[str | None] = mapped_column(ForeignKey("partners.id", ondelete="SET NULL"), index=True)
     date_text: Mapped[str | None] = mapped_column(String(80))  # date telle qu'écrite dans le PDF
     issued_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     status: Mapped[ContentStatus] = mapped_column(_enum(ContentStatus), default=ContentStatus.draft, index=True)
     pdf_path: Mapped[str | None] = mapped_column(String(255))
-    parsed: Mapped[dict | None] = mapped_column(JSON)  # {observed, forecast, advice_intro, advice[]}
+    parsed: Mapped[dict | None] = mapped_column(JSON)  # champs structurés, selon bulletin_type (voir app/scraping/parsers)
     texts: Mapped[dict | None] = mapped_column(JSON)  # {fr, en, mos}
     media: Mapped[dict | None] = mapped_column(JSON)
     media_status: Mapped[MediaStatus] = mapped_column(_enum(MediaStatus), default=MediaStatus.none)
@@ -132,6 +147,38 @@ class Bulletin(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     published_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class ExternalDocumentStatus(str, enum.Enum):
+    new = "new"
+    promoted = "promoted"  # type parlable : a produit un Bulletin, voir promoted_bulletin_id
+    failed = "failed"  # extraction impossible ou écarté par le garde-fou -- jamais public
+
+
+class ExternalDocument(Base):
+    """Document récupéré automatiquement sur meteoburkina.bf (scraper, voir backend/scripts/
+    auto_scrape_meteoburkina.py). Les 8 types "parlables" produisent en plus un vrai `Bulletin`
+    (promoted_bulletin_id) avec audio/vidéo ; les 6 types "rapport" restent uniquement consultables
+    ici. Publication automatique : pas de brouillon, `status` sert seulement au suivi interne."""
+
+    __tablename__ = "external_documents"
+    __table_args__ = (UniqueConstraint("source_url", name="uq_external_document_source_url"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    source_type: Mapped[str] = mapped_column(String(60), index=True)  # slug, voir app/scraping/types.py
+    source_url: Mapped[str] = mapped_column(String(500))
+    title: Mapped[str] = mapped_column(String(300))
+    published_label: Mapped[str | None] = mapped_column(String(120))  # ex. "N°31", "23 Novembre 2026"
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    pdf_path: Mapped[str | None] = mapped_column(String(255))
+    raw_text: Mapped[str] = mapped_column(Text)
+    parsed: Mapped[dict | None] = mapped_column(JSON)
+    partner_id: Mapped[str | None] = mapped_column(ForeignKey("partners.id", ondelete="SET NULL"))
+    status: Mapped[ExternalDocumentStatus] = mapped_column(_enum(ExternalDocumentStatus),
+                                                            default=ExternalDocumentStatus.new, index=True)
+    status_detail: Mapped[str | None] = mapped_column(String(500))  # raison si failed
+    promoted_bulletin_id: Mapped[str | None] = mapped_column(ForeignKey("bulletins.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class Advisory(Base):

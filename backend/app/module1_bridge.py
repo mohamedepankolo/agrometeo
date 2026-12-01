@@ -93,6 +93,17 @@ def generate_bulletin_media(pdf_path: Path, out_dir: Path) -> dict:
     return _collect(generate_bulletin_all(str(pdf_path), str(out_dir)))
 
 
+def generate_generic_bulletin_media(narration_fr: str, out_dir: Path) -> dict:
+    """Narration déjà extraite (bulletins autres que décadaire, voir app/scraping/parsers) -> 3 audios
+    et 3 vidéos, image fixe (pas de cartes extraites du PDF, contrairement à `generate_bulletin_media`)."""
+    _load()
+    from generate_generic_bulletin import generate_generic_bulletin_all
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    image_path = Path(__file__).resolve().parents[2] / "module1" / "assets" / "anam_placeholder.png"
+    return _collect(generate_generic_bulletin_all(narration_fr, str(image_path), str(out_dir)))
+
+
 def translate(text_fr: str, lang: str) -> str:
     """Traduit un texte français vers 'en' (MyMemory) ou 'mos' (CITADEL/NLLB). Résultat à faire relire."""
     _load()

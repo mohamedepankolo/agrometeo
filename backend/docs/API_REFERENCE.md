@@ -549,9 +549,9 @@ Bulletins, du plus récent au plus ancien. Sans droits de gestion : uniquement l
 
 ### `POST /bulletins`
 
-Importe un bulletin PDF : extraction immédiate du texte, puis génération en arrière-plan des 3 audios
-et 3 vidéos (1 à 3 minutes : relire le bulletin jusqu'à `media.status` = `ready`). Le bulletin reste en
-brouillon jusqu'à `POST /bulletins/{id}/publish`.
+Importe un bulletin PDF : vérifie que son contenu correspond au `bulletin_type` choisi (sinon 422),
+extrait le texte, puis génère en arrière-plan les 3 audios et 3 vidéos (1 à 3 minutes : relire le
+bulletin jusqu'à `media.status` = `ready`). Le bulletin reste en brouillon jusqu'à `POST /bulletins/{id}/publish`.
 
 **Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).
 
@@ -560,6 +560,8 @@ brouillon jusqu'à `POST /bulletins/{id}/publish`.
 | Champ | Type | Obligatoire | Description |
 |---|---|---|---|
 | `file` | string | oui | Bulletin PDF de l'ANAM |
+| `bulletin_type` | string |  | Type du bulletin (voir GET /bulletins/types) ; par défaut "bulletin-quotidien" |
+| `partner_id` | string (facultatif) |  | Partenaire associé (voir GET /partners) ; absent = bulletin général, sans partenaire |
 
 **Réponse 201** : BulletinOut
 
@@ -567,6 +569,9 @@ brouillon jusqu'à `POST /bulletins/{id}/publish`.
 |---|---|---|---|
 | `id` | string | oui |  |
 | `title` | string | oui |  |
+| `bulletin_type` | string | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `partner_name` | string (facultatif) | oui |  |
 | `date_text` | string (facultatif) | oui |  |
 | `issued_at` | string (date-time) (facultatif) | oui |  |
 | `status` | ContentStatus | oui |  |
@@ -590,6 +595,9 @@ Dernier bulletin publié (écran d'accueil de l'application).
 |---|---|---|---|
 | `id` | string | oui |  |
 | `title` | string | oui |  |
+| `bulletin_type` | string | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `partner_name` | string (facultatif) | oui |  |
 | `date_text` | string (facultatif) | oui |  |
 | `issued_at` | string (date-time) (facultatif) | oui |  |
 | `status` | ContentStatus | oui |  |
@@ -600,6 +608,22 @@ Dernier bulletin publié (écran d'accueil de l'application).
 | `created_at` | string (date-time) | oui |  |
 | `published_at` | string (date-time) (facultatif) | oui |  |
 | `source` | string | oui |  |
+
+### `GET /bulletins/types`
+
+Types utilisables pour `bulletin_type` sur `POST /bulletins` (dropdown "type" du back-office) ;
+défaut : `bulletin-quotidien`. Les autres types de la taxonomie partagée (voir
+`app/scraping/types.py`) existent côté scraper mais ne sont pas encore proposés ici.
+
+**Accès :** Public.
+
+**Réponse 200** : liste de BulletinTypeOut
+Liste de : BulletinTypeOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `slug` | string | oui |  |
+| `label_fr` | string | oui |  |
 
 ### `GET /bulletins/{bulletin_id}`
 
@@ -619,6 +643,9 @@ Détail d'un bulletin : sections du texte, texte lu par langue, PDF, liens des a
 |---|---|---|---|
 | `id` | string | oui |  |
 | `title` | string | oui |  |
+| `bulletin_type` | string | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `partner_name` | string (facultatif) | oui |  |
 | `date_text` | string (facultatif) | oui |  |
 | `issued_at` | string (date-time) (facultatif) | oui |  |
 | `status` | ContentStatus | oui |  |
@@ -645,6 +672,7 @@ Détail d'un bulletin : sections du texte, texte lu par langue, PDF, liens des a
 | Champ | Type | Obligatoire | Description |
 |---|---|---|---|
 | `title` | string (facultatif) |  |  |
+| `partner_id` | string (facultatif) |  | Changer le partenaire associé (null = Général) |
 
 **Réponse 200** : BulletinOut
 
@@ -652,6 +680,9 @@ Détail d'un bulletin : sections du texte, texte lu par langue, PDF, liens des a
 |---|---|---|---|
 | `id` | string | oui |  |
 | `title` | string | oui |  |
+| `bulletin_type` | string | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `partner_name` | string (facultatif) | oui |  |
 | `date_text` | string (facultatif) | oui |  |
 | `issued_at` | string (date-time) (facultatif) | oui |  |
 | `status` | ContentStatus | oui |  |
@@ -723,6 +754,9 @@ Relance la génération des audios et vidéos (après un échec, ou si les servi
 |---|---|---|---|
 | `id` | string | oui |  |
 | `title` | string | oui |  |
+| `bulletin_type` | string | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `partner_name` | string (facultatif) | oui |  |
 | `date_text` | string (facultatif) | oui |  |
 | `issued_at` | string (date-time) (facultatif) | oui |  |
 | `status` | ContentStatus | oui |  |
@@ -753,6 +787,9 @@ Publie le bulletin (visible dans l'application) et, selon le paramètre, le diff
 |---|---|---|---|
 | `id` | string | oui |  |
 | `title` | string | oui |  |
+| `bulletin_type` | string | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `partner_name` | string (facultatif) | oui |  |
 | `date_text` | string (facultatif) | oui |  |
 | `issued_at` | string (date-time) (facultatif) | oui |  |
 | `status` | ContentStatus | oui |  |
@@ -803,6 +840,9 @@ Retire le bulletin de l'application (archivé).
 |---|---|---|---|
 | `id` | string | oui |  |
 | `title` | string | oui |  |
+| `bulletin_type` | string | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `partner_name` | string (facultatif) | oui |  |
 | `date_text` | string (facultatif) | oui |  |
 | `issued_at` | string (date-time) (facultatif) | oui |  |
 | `status` | ContentStatus | oui |  |
@@ -2582,6 +2622,196 @@ Statistiques d'usage (consultations, écoutes, lectures vidéo, partages) par jo
 | `by_day` | dictionnaire de dictionnaire de integer | oui | date -> type d'événement -> nombre |
 | `by_language` | dictionnaire de integer | oui |  |
 | `top_content` | liste de TopContent | oui |  |
+
+## Partenaires
+
+
+
+### `GET /partners`
+
+Partenaires existants (public : affiché dans le dropdown "partenaire" à l'import d'un bulletin,
+et potentiellement dans l'application pour filtrer les bulletins par partenaire).
+
+**Accès :** Public.
+
+**Réponse 200** : liste de PartnerOut
+Liste de : PartnerOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `name` | string | oui |  |
+| `logo_url` | string (facultatif) | oui |  |
+| `description` | string (facultatif) | oui |  |
+| `created_at` | string (date-time) | oui |  |
+
+### `POST /partners`
+
+Crée un partenaire. Seul `name` est obligatoire ; `logo` et `description` sont facultatifs.
+
+**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).
+
+**Corps de la requête (multipart/form-data)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `name` | string | oui |  |
+| `description` | string (facultatif) |  |  |
+| `logo` | string (facultatif) |  |  |
+
+**Réponse 201** : PartnerOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `name` | string | oui |  |
+| `logo_url` | string (facultatif) | oui |  |
+| `description` | string (facultatif) | oui |  |
+| `created_at` | string (date-time) | oui |  |
+
+### `PATCH /partners/{partner_id}`
+
+**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).
+
+**Paramètres**
+
+| Nom | Où | Obligatoire | Type | Description |
+|---|---|---|---|---|
+| `partner_id` | path | oui | string |  |
+
+**Corps de la requête (JSON)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `name` | string (facultatif) |  |  |
+| `description` | string (facultatif) |  |  |
+
+**Réponse 200** : PartnerOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `name` | string | oui |  |
+| `logo_url` | string (facultatif) | oui |  |
+| `description` | string (facultatif) | oui |  |
+| `created_at` | string (date-time) | oui |  |
+
+### `DELETE /partners/{partner_id}`
+
+Supprime un partenaire ; les bulletins déjà associés repassent à "Général" (partner_id -> null).
+
+**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).
+
+**Paramètres**
+
+| Nom | Où | Obligatoire | Type | Description |
+|---|---|---|---|---|
+| `partner_id` | path | oui | string |  |
+
+**Réponse 204** : aucun contenu
+
+## Documents externes (scraper)
+
+
+
+### `GET /external-documents`
+
+Documents scrapés, du plus récent au plus ancien. Public : seuls les documents `new`/`promoted`
+sont visibles (jamais `failed`, écartés par le garde-fou ou un parsing en échec).
+
+**Accès :** Public.
+
+**Paramètres**
+
+| Nom | Où | Obligatoire | Type | Description |
+|---|---|---|---|---|
+| `source_type` | query |  | string (facultatif) |  |
+| `limit` | query |  | integer |  |
+| `offset` | query |  | integer |  |
+
+**Réponse 200** : ExternalDocumentList
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `total` | integer | oui |  |
+| `items` | liste de ExternalDocumentOut | oui |  |
+
+### `POST /external-documents/ingest`
+
+Ingeste un document scrapé : dédoublonnage par `source_url` (409 si déjà connu, même mécanisme
+que `ForecastRun.source_file`), garde-fou anti-parasite, parsing selon `source_type`.
+
+**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).
+
+**Corps de la requête (multipart/form-data)**
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `source_type` | string | oui |  |
+| `source_url` | string | oui |  |
+| `title` | string | oui |  |
+| `published_label` | string (facultatif) |  |  |
+| `file` | string | oui |  |
+
+**Réponse 201** : ExternalDocumentOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `source_type` | string | oui |  |
+| `source_url` | string | oui |  |
+| `title` | string | oui |  |
+| `published_label` | string (facultatif) | oui |  |
+| `issued_at` | string (date-time) (facultatif) | oui |  |
+| `pdf_url` | string (facultatif) | oui |  |
+| `parsed` | dictionnaire de quelconque (facultatif) | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `status` | string | oui |  |
+| `promoted_bulletin_id` | string (facultatif) | oui |  |
+| `created_at` | string (date-time) | oui |  |
+
+### `GET /external-documents/latest`
+
+Dernier `source_url` connu pour un type -- pour que le script cron sache où arrêter de
+parcourir l'historique du site externe à chaque exécution (évite de reparcourir des centaines
+de pages à chaque passage).
+
+**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).
+
+**Paramètres**
+
+| Nom | Où | Obligatoire | Type | Description |
+|---|---|---|---|---|
+| `source_type` | query | oui | string |  |
+
+**Réponse 200** : string (facultatif)
+
+### `GET /external-documents/{doc_id}`
+
+**Accès :** Public.
+
+**Paramètres**
+
+| Nom | Où | Obligatoire | Type | Description |
+|---|---|---|---|---|
+| `doc_id` | path | oui | string |  |
+
+**Réponse 200** : ExternalDocumentOut
+
+| Champ | Type | Obligatoire | Description |
+|---|---|---|---|
+| `id` | string | oui |  |
+| `source_type` | string | oui |  |
+| `source_url` | string | oui |  |
+| `title` | string | oui |  |
+| `published_label` | string (facultatif) | oui |  |
+| `issued_at` | string (date-time) (facultatif) | oui |  |
+| `pdf_url` | string (facultatif) | oui |  |
+| `parsed` | dictionnaire de quelconque (facultatif) | oui |  |
+| `partner_id` | string (facultatif) | oui |  |
+| `status` | string | oui |  |
+| `promoted_bulletin_id` | string (facultatif) | oui |  |
+| `created_at` | string (date-time) | oui |  |
 
 ## Valeurs possibles (énumérations)
 

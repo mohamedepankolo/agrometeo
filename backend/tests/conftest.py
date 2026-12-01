@@ -73,6 +73,7 @@ def no_external_services(monkeypatch):
     """Aucun test n'appelle CITADEL, MyMemory, Edge TTS ou ffmpeg : la génération de médias est simulée."""
     monkeypatch.setattr(module1_bridge, "generate_alert_media", lambda image, text, out: _fake_media(out, "alerte"))
     monkeypatch.setattr(module1_bridge, "generate_bulletin_media", lambda pdf, out: _fake_media(out, "bulletin"))
+    monkeypatch.setattr(module1_bridge, "generate_generic_bulletin_media", lambda narration, out: _fake_media(out, "bulletin"))
     monkeypatch.setattr(module1_bridge, "translate", lambda text, lang: f"[{lang}] {text}")
 
 

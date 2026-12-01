@@ -1706,6 +1706,32 @@
         }
       }
     },
+    "/bulletins/types": {
+      "get": {
+        "tags": [
+          "Bulletins"
+        ],
+        "summary": "List Bulletin Types",
+        "description": "Types utilisables pour `bulletin_type` sur `POST /bulletins` (dropdown \"type\" du back-office) ;\ndéfaut : `bulletin-quotidien`. Les autres types de la taxonomie partagée (voir\n`app/scraping/types.py`) existent côté scraper mais ne sont pas encore proposés ici.\n\n**Accès :** Public.",
+        "operationId": "list_bulletin_types_bulletins_types_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BulletinTypeOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Bulletin Types Bulletins Types Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/bulletins": {
       "get": {
         "tags": [
@@ -1806,7 +1832,7 @@
           "Bulletins"
         ],
         "summary": "Import Bulletin",
-        "description": "Importe un bulletin PDF : extraction immédiate du texte, puis génération en arrière-plan des 3 audios\net 3 vidéos (1 à 3 minutes : relire le bulletin jusqu'à `media.status` = `ready`). Le bulletin reste en\nbrouillon jusqu'à `POST /bulletins/{id}/publish`.\n\n**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
+        "description": "Importe un bulletin PDF : vérifie que son contenu correspond au `bulletin_type` choisi (sinon 422),\nextrait le texte, puis génère en arrière-plan les 3 audios et 3 vidéos (1 à 3 minutes : relire le\nbulletin jusqu'à `media.status` = `ready`). Le bulletin reste en brouillon jusqu'à `POST /bulletins/{id}/publish`.\n\n**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
         "operationId": "import_bulletin_bulletins_post",
         "security": [
           {
@@ -4982,6 +5008,393 @@
         ]
       }
     },
+    "/partners": {
+      "get": {
+        "tags": [
+          "Partenaires"
+        ],
+        "summary": "List Partners",
+        "description": "Partenaires existants (public : affiché dans le dropdown \"partenaire\" à l'import d'un bulletin,\net potentiellement dans l'application pour filtrer les bulletins par partenaire).\n\n**Accès :** Public.",
+        "operationId": "list_partners_partners_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PartnerOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Partners Partners Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Partenaires"
+        ],
+        "summary": "Create Partner",
+        "description": "Crée un partenaire. Seul `name` est obligatoire ; `logo` et `description` sont facultatifs.\n\n**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
+        "operationId": "create_partner_partners_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_partner_partners_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/partners/{partner_id}": {
+      "patch": {
+        "tags": [
+          "Partenaires"
+        ],
+        "summary": "Update Partner",
+        "description": "**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
+        "operationId": "update_partner_partners__partner_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Partner Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Partenaires"
+        ],
+        "summary": "Delete Partner",
+        "description": "Supprime un partenaire ; les bulletins déjà associés repassent à \"Général\" (partner_id -> null).\n\n**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
+        "operationId": "delete_partner_partners__partner_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Partner Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/external-documents/latest": {
+      "get": {
+        "tags": [
+          "Documents externes (scraper)"
+        ],
+        "summary": "Latest Source Url",
+        "description": "Dernier `source_url` connu pour un type -- pour que le script cron sache où arrêter de\nparcourir l'historique du site externe à chaque exécution (évite de reparcourir des centaines\nde pages à chaque passage).\n\n**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
+        "operationId": "latest_source_url_external_documents_latest_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Latest Source Url External Documents Latest Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/external-documents/ingest": {
+      "post": {
+        "tags": [
+          "Documents externes (scraper)"
+        ],
+        "summary": "Ingest External Document",
+        "description": "Ingeste un document scrapé : dédoublonnage par `source_url` (409 si déjà connu, même mécanisme\nque `ForecastRun.source_file`), garde-fou anti-parasite, parsing selon `source_type`.\n\n**Accès :** Connexion requise, permission `content:manage` (rôles : Agent ANAM, Administrateur).",
+        "operationId": "ingest_external_document_external_documents_ingest_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ingest_external_document_external_documents_ingest_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalDocumentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/external-documents": {
+      "get": {
+        "tags": [
+          "Documents externes (scraper)"
+        ],
+        "summary": "List External Documents",
+        "description": "Documents scrapés, du plus récent au plus ancien. Public : seuls les documents `new`/`promoted`\nsont visibles (jamais `failed`, écartés par le garde-fou ou un parsing en échec).\n\n**Accès :** Public.",
+        "operationId": "list_external_documents_external_documents_get",
+        "parameters": [
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Type"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalDocumentList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/external-documents/{doc_id}": {
+      "get": {
+        "tags": [
+          "Documents externes (scraper)"
+        ],
+        "summary": "Get External Document",
+        "description": "**Accès :** Public.",
+        "operationId": "get_external_document_external_documents__doc_id__get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalDocumentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -5868,6 +6281,44 @@
         "type": "object",
         "title": "AlertUpdate"
       },
+      "Body_create_partner_partners_post": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "Body_create_partner_partners_post"
+      },
       "Body_import_bulletin_bulletins_post": {
         "properties": {
           "file": {
@@ -5875,6 +6326,24 @@
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "description": "Bulletin PDF de l'ANAM"
+          },
+          "bulletin_type": {
+            "type": "string",
+            "title": "Bulletin Type",
+            "description": "Type du bulletin (voir GET /bulletins/types) ; par défaut \"bulletin-quotidien\"",
+            "default": "bulletin-quotidien"
+          },
+          "partner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partner Id",
+            "description": "Partenaire associé (voir GET /partners) ; absent = bulletin général, sans partenaire"
           }
         },
         "type": "object",
@@ -5882,6 +6351,46 @@
           "file"
         ],
         "title": "Body_import_bulletin_bulletins_post"
+      },
+      "Body_ingest_external_document_external_documents_ingest_post": {
+        "properties": {
+          "source_type": {
+            "type": "string",
+            "title": "Source Type"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "published_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Label"
+          },
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_type",
+          "source_url",
+          "title",
+          "file"
+        ],
+        "title": "Body_ingest_external_document_external_documents_ingest_post"
       },
       "Body_upload_avatar_me_avatar_post": {
         "properties": {
@@ -6143,6 +6652,32 @@
             "type": "string",
             "title": "Title"
           },
+          "bulletin_type": {
+            "type": "string",
+            "title": "Bulletin Type"
+          },
+          "partner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partner Id"
+          },
+          "partner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partner Name"
+          },
           "date_text": {
             "anyOf": [
               {
@@ -6242,6 +6777,9 @@
         "required": [
           "id",
           "title",
+          "bulletin_type",
+          "partner_id",
+          "partner_name",
           "date_text",
           "issued_at",
           "status",
@@ -6254,6 +6792,24 @@
           "source"
         ],
         "title": "BulletinOut"
+      },
+      "BulletinTypeOut": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "label_fr": {
+            "type": "string",
+            "title": "Label Fr"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "label_fr"
+        ],
+        "title": "BulletinTypeOut"
       },
       "BulletinUpdate": {
         "properties": {
@@ -6268,6 +6824,18 @@
               }
             ],
             "title": "Title"
+          },
+          "partner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partner Id",
+            "description": "Changer le partenaire associé (null = Général)"
           }
         },
         "type": "object",
@@ -6624,6 +7192,140 @@
           "email"
         ],
         "title": "EmailAdd"
+      },
+      "ExternalDocumentList": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalDocumentOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "ExternalDocumentList"
+      },
+      "ExternalDocumentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "source_type": {
+            "type": "string",
+            "title": "Source Type"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "published_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Label"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued At"
+          },
+          "pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Url"
+          },
+          "parsed": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parsed"
+          },
+          "partner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partner Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "promoted_bulletin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted Bulletin Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source_type",
+          "source_url",
+          "title",
+          "published_label",
+          "issued_at",
+          "pdf_url",
+          "parsed",
+          "partner_id",
+          "status",
+          "promoted_bulletin_id",
+          "created_at"
+        ],
+        "title": "ExternalDocumentOut"
       },
       "ForecastIngestRequest": {
         "properties": {
@@ -7128,6 +7830,84 @@
           "stations_updated"
         ],
         "title": "ObservationIngestResult"
+      },
+      "PartnerOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "logo_url",
+          "description",
+          "created_at"
+        ],
+        "title": "PartnerOut"
+      },
+      "PartnerUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "title": "PartnerUpdate"
       },
       "PasswordChange": {
         "properties": {

@@ -8,7 +8,8 @@ PDF = (SAMPLES / "Bulletin_today.pdf").read_bytes()
 
 
 def _import(client, staff, content=PDF, name="bulletin.pdf"):
-    return client.post("/bulletins", headers=staff(), files={"file": (name, content, "application/pdf")})
+    return client.post("/bulletins", headers=staff(), files={"file": (name, content, "application/pdf")},
+                       data={"bulletin_type": "bulletin-agrometeologique-decadaire"})
 
 
 # ------------------------------------------------------------ bulletins

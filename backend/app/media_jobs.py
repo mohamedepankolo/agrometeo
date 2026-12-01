@@ -15,6 +15,7 @@ from . import module1_bridge as bridge
 from . import storage
 from .db import new_session
 from .models_content import Alert, Bulletin, MediaStatus
+from .scraping.types import DECADAIRE_TYPE
 
 log = logging.getLogger("backend.media")
 _SLOTS = threading.Semaphore(2)
@@ -60,10 +61,15 @@ def run_alert_media(alert_id: str) -> None:
 
 
 def run_bulletin_media(bulletin_id: str) -> None:
+    """Décadaire : pipeline riche existant (cartes extraites du PDF). Les autres types parlables
+    (quotidien, hebdomadaire, ...) : pipeline générique, image fixe, à partir de `parsed.narration_fr`
+    (voir app/scraping/parsers) -- un type "rapport" (non parlable) n'appelle jamais cette fonction."""
     def generate(bulletin: Bulletin):
-        pdf = storage.absolute(bulletin.pdf_path)
         out_dir = storage.content_dir("bulletins", bulletin.id) / "media"
         shutil.rmtree(out_dir, ignore_errors=True)
-        return bridge.generate_bulletin_media(pdf, out_dir)
+        if bulletin.bulletin_type == DECADAIRE_TYPE:
+            return bridge.generate_bulletin_media(storage.absolute(bulletin.pdf_path), out_dir)
+        narration_fr = (bulletin.parsed or {}).get("narration_fr") or ""
+        return bridge.generate_generic_bulletin_media(narration_fr, out_dir)
 
     _run(Bulletin, bulletin_id, generate)

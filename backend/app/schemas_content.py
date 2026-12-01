@@ -182,6 +182,9 @@ class AlertList(BaseModel):
 class BulletinOut(BaseModel):
     id: str
     title: str
+    bulletin_type: str
+    partner_id: str | None
+    partner_name: str | None
     date_text: str | None
     issued_at: datetime | None
     status: ContentStatus
@@ -201,6 +204,49 @@ class BulletinList(BaseModel):
 
 class BulletinUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
+    partner_id: str | None = Field(default=None, description="Changer le partenaire associé (null = Général)")
+
+
+class BulletinTypeOut(BaseModel):
+    slug: str
+    label_fr: str
+
+
+# ------------------------------------------------------------------ partenaires
+class PartnerOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    logo_url: str | None
+    description: str | None
+    created_at: datetime
+
+
+class PartnerUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = None
+
+
+# ------------------------------------------------------------------ documents externes (scraper)
+class ExternalDocumentOut(BaseModel):
+    id: str
+    source_type: str
+    source_url: str
+    title: str
+    published_label: str | None
+    issued_at: datetime | None
+    pdf_url: str | None
+    parsed: dict | None
+    partner_id: str | None
+    status: str
+    promoted_bulletin_id: str | None
+    created_at: datetime
+
+
+class ExternalDocumentList(BaseModel):
+    total: int
+    items: list[ExternalDocumentOut]
 
 
 # ------------------------------------------------------------------ avis

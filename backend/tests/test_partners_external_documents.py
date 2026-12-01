@@ -2,6 +2,13 @@ from conftest import SAMPLES
 
 DECADAIRE_PDF = (SAMPLES / "Bulletin_today.pdf").read_bytes()
 QUOTIDIEN_PDF = (SAMPLES / "Bulletin_quotidien_sample.pdf").read_bytes()
+HEBDOMADAIRE_PDF = (SAMPLES / "Bulletin_hebdomadaire_sample.pdf").read_bytes()
+MENSUEL_PDF = (SAMPLES / "Bulletin_mensuel_sample.pdf").read_bytes()
+VAGUE_CHALEUR_PDF = (SAMPLES / "Bulletin_vague_chaleur_sample.pdf").read_bytes()
+AGRO_MENSUEL_PDF = (SAMPLES / "Bulletin_agro_mensuel_sample.pdf").read_bytes()
+AGRO_MEDIAS_PDF = (SAMPLES / "Bulletin_agro_medias_sample.pdf").read_bytes()
+PREVISIONS_PDF = (SAMPLES / "Bulletin_previsions_saisonnieres_sample.pdf").read_bytes()
+PREVISIONS_COMMUNIQUE_PDF = (SAMPLES / "Bulletin_previsions_communique_sample.pdf").read_bytes()
 
 
 # ------------------------------------------------------------ partenaires
@@ -64,11 +71,11 @@ def test_bulletin_unknown_partner_rejected(client, staff):
     assert r.status_code == 422
 
 
-def test_bulletin_type_not_yet_implemented_gives_clear_422(client, staff):
-    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", QUOTIDIEN_PDF, "application/pdf")},
+def test_bulletin_hebdomadaire_type_accepted_with_matching_content(client, staff):
+    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", HEBDOMADAIRE_PDF, "application/pdf")},
                     data={"bulletin_type": "bulletin-hebdomadaire"})
-    assert r.status_code == 422
-    assert "pas encore écrit" in r.json()["detail"]
+    assert r.status_code == 201, r.text
+    assert r.json()["bulletin_type"] == "bulletin-hebdomadaire"
 
 
 # ------------------------------------------------------------ scraper (POST /external-documents/ingest)
@@ -94,6 +101,36 @@ def test_ingest_dedup_by_source_url(client, staff):
     url = "https://meteoburkina.bf/produits/bulletin-quotidien/même-bulletin/"
     assert _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url=url).status_code == 201
     assert _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url=url).status_code == 409
+
+
+def test_ingest_each_newly_implemented_speakable_type_promotes_a_bulletin(client, staff):
+    cases = [
+        ("bulletin-hebdomadaire", HEBDOMADAIRE_PDF),
+        ("bulletin-mensuel", MENSUEL_PDF),
+        ("bulletin-clima-sante", VAGUE_CHALEUR_PDF),
+        ("bulletin-agrometeorologique-mensuel", AGRO_MENSUEL_PDF),
+        ("bulletin-agrometeo-pour-les-medias", AGRO_MEDIAS_PDF),
+        ("bulletin-de-previsions-saisonnieres", PREVISIONS_PDF),
+    ]
+    for i, (slug, content) in enumerate(cases):
+        r = _ingest(client, staff, source_type=slug, content=content, source_url=f"https://x/newtype/{i}")
+        assert r.status_code == 201, f"{slug}: {r.text}"
+        doc = r.json()
+        assert doc["status"] == "promoted" and doc["promoted_bulletin_id"], f"{slug}: {doc}"
+        bulletin = client.get(f"/bulletins/{doc['promoted_bulletin_id']}").json()
+        assert bulletin["bulletin_type"] == slug
+        assert bulletin["status"] == "published"
+
+
+def test_ingest_previsions_saisonnieres_rejects_regional_communique_format(client, staff):
+    # Ce type publie deux formats bien différents sur le site (voir previsions_saisonnieres.py) :
+    # le bulletin général (sections numérotées, géré) et des "communiqués" régionaux (une page de
+    # couverture quasi sans texte) qui ne le sont pas -- doivent être rejetés, pas mal interprétés.
+    r = _ingest(client, staff, source_type="bulletin-de-previsions-saisonnieres",
+               content=PREVISIONS_COMMUNIQUE_PDF, source_url="https://x/communique")
+    assert r.status_code == 201, r.text  # ingéré (pas d'erreur HTTP) mais écarté en interne
+    doc = r.json()
+    assert doc["status"] == "failed" and doc["promoted_bulletin_id"] is None
 
 
 def test_ingest_report_type_does_not_create_bulletin(client, staff):

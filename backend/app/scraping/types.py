@@ -58,12 +58,12 @@ DECADAIRE_TYPE = "bulletin-agrometeologique-decadaire"  # seul type qui garde le
 
 # Parseurs "parlables" pas encore écrits (pas de PDF échantillon analysé) : la ligne existe dans
 # TYPES pour que le scraper puisse déjà découvrir et stocker le PDF + texte brut, mais `parse()`
-# lève NotImplementedError tant que la structure réelle n'a pas été vérifiée sur plusieurs exemples
-# (voir le plan d'implémentation -- chaque parseur sera ajouté type par type). Les 6 types "rapport"
-# ne sont PAS dans cette liste : `rapport_generique` est un parseur générique déjà fonctionnel
-# (stocke le texte structuré sans narration, puisqu'ils ne sont pas destinés à être lus à voix haute).
-NOT_YET_IMPLEMENTED = {"hebdomadaire", "mensuel", "vague_chaleur", "previsions_saisonnieres",
-                       "agro_mensuel", "agro_medias"}
+# lève NotImplementedError tant que la structure réelle n'a pas été vérifiée sur plusieurs exemples.
+# Les 14 types ont maintenant chacun un vrai parseur (vérifié sur 2-3 échantillons réels pour les 8
+# types parlables ; `rapport_generique` pour les 6 types "rapport") -- cet ensemble est donc vide,
+# gardé pour que le mécanisme (NotImplementedError -> 422 clair) serve si un futur type est ajouté
+# avant que son parseur soit prêt.
+NOT_YET_IMPLEMENTED: set[str] = set()
 
 
 def get_parser(slug: str) -> ModuleType:

@@ -5,7 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .models_content import AdvisoryKind, AlertLevel, ContentStatus, MediaStatus, ZoneKind
+from .models import Role
+from .models_content import AdvisoryKind, AlertLevel, ContentStatus, MediaStatus, ReportStatus, ZoneKind
 
 Lang = Literal["fr", "en", "mos"]
 
@@ -130,6 +131,16 @@ class MediaInfo(BaseModel):
     files: dict[Lang, MediaFiles] = {}
 
 
+# ------------------------------------------------------------------ auteur (alertes, signalements)
+class AuthorOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    full_name: str | None
+    username: str | None
+    role: Role
+
+
 # ------------------------------------------------------------------ alertes
 class AlertCreate(BaseModel):
     alert_type_id: str
@@ -138,6 +149,8 @@ class AlertCreate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     zone_ids: list[str] = []
     valid_until: datetime | None = Field(default=None, description="UTC ; par défaut : maintenant + durée de validité configurée")
+    source_report_id: str | None = Field(default=None, description="Signalement à l'origine de cette alerte, "
+                                                                   "le cas échéant (voir POST /reports)")
 
 
 class AlertUpdate(BaseModel):
@@ -171,11 +184,53 @@ class AlertOut(BaseModel):
     published_at: datetime | None
     source: str
     raw_text: str | None = Field(default=None, description="Réservé au personnel")
+    created_by: AuthorOut | None = Field(default=None, description="Agent ayant créé l'alerte")
 
 
 class AlertList(BaseModel):
     total: int
     items: list[AlertOut]
+
+
+# ------------------------------------------------------------------ signalements (≠ alertes)
+class ReportCreate(BaseModel):
+    event_type_id: str | None = None
+    event_label: str | None = Field(default=None, max_length=80)
+    description: str = Field(min_length=10, max_length=2000)
+    zone_id: str | None = None
+    location_text: str | None = Field(default=None, max_length=150)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    observed_at: datetime
+
+
+class ReportReview(BaseModel):
+    status: Literal["en_cours", "valide", "rejete"]
+    review_note: str | None = Field(default=None, max_length=300)
+    alert_id: str | None = None
+
+
+class ReportOut(BaseModel):
+    id: str
+    event_type: AlertTypeOut | None
+    event_label: str | None
+    description: str
+    zone: ZoneOut | None
+    location_text: str | None
+    latitude: float | None
+    longitude: float | None
+    observed_at: datetime
+    photo_url: str | None
+    status: ReportStatus
+    review_note: str | None
+    alert_id: str | None
+    created_by: AuthorOut | None
+    created_at: datetime
+
+
+class ReportList(BaseModel):
+    total: int
+    items: list[ReportOut]
 
 
 # ------------------------------------------------------------------ bulletins

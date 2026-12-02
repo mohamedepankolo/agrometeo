@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import storage
-from .models import utcnow
+from .models import User, utcnow
 from .models_content import (
     Alert,
     AlertType,
@@ -18,19 +18,29 @@ from .models_content import (
     ExternalDocument,
     Partner,
     PreventionMessage,
+    Report,
     Zone,
 )
 from .schemas_content import (
     AlertOut,
     AlertTypeOut,
+    AuthorOut,
     BulletinOut,
     ExternalDocumentOut,
     MediaFiles,
     MediaInfo,
     PreventionOut,
+    ReportOut,
     ZoneOut,
 )
 from .seed import get_setting
+
+
+def author_out(db: Session, user_id: str | None) -> AuthorOut | None:
+    if not user_id:
+        return None
+    user = db.get(User, user_id)
+    return AuthorOut.model_validate(user) if user else None
 
 
 def source_citation(db: Session) -> str:
@@ -78,6 +88,27 @@ def alert_out(db: Session, alert: Alert, staff: bool = False) -> AlertOut:
         published_at=alert.published_at,
         source=source_citation(db),
         raw_text=alert.raw_text if staff else None,
+        created_by=author_out(db, alert.created_by),
+    )
+
+
+def report_out(db: Session, r: Report) -> ReportOut:
+    return ReportOut(
+        id=r.id,
+        event_type=AlertTypeOut.model_validate(db.get(AlertType, r.event_type_id)) if r.event_type_id else None,
+        event_label=r.event_label,
+        description=r.description,
+        zone=ZoneOut.model_validate(db.get(Zone, r.zone_id)) if r.zone_id else None,
+        location_text=r.location_text,
+        latitude=r.latitude,
+        longitude=r.longitude,
+        observed_at=r.observed_at,
+        photo_url=storage.media_url(r.photo_path),
+        status=r.status,
+        review_note=r.review_note,
+        alert_id=r.alert_id,
+        created_by=author_out(db, r.created_by_id),
+        created_at=r.created_at,
     )
 
 

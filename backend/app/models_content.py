@@ -138,6 +138,39 @@ class PartnerZone(Base):
     zone_id: Mapped[str] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"), primary_key=True)
 
 
+class ReportStatus(str, enum.Enum):
+    nouveau = "nouveau"
+    en_cours = "en_cours"
+    valide = "valide"
+    rejete = "rejete"
+
+
+class Report(Base):
+    """Signalement : un utilisateur CONNECTÉ décrit un événement vu sur le terrain (≠ `Alert`, message
+    officiel émis par Météo Burkina). Jamais public : visible seulement par son auteur et par le
+    personnel (`content:manage`) -- voir l'accès média dédié dans `routers/platform.py`."""
+
+    __tablename__ = "reports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    event_type_id: Mapped[str | None] = mapped_column(ForeignKey("alert_types.id"), index=True)
+    event_label: Mapped[str | None] = mapped_column(String(80))  # si event_type_id absent ("Autre")
+    description: Mapped[str] = mapped_column(Text)
+    zone_id: Mapped[str | None] = mapped_column(ForeignKey("zones.id"), index=True)
+    location_text: Mapped[str | None] = mapped_column(String(150))
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    observed_at: Mapped[datetime] = mapped_column(DateTime)
+    photo_path: Mapped[str | None] = mapped_column(String(255))
+    status: Mapped[ReportStatus] = mapped_column(_enum(ReportStatus), default=ReportStatus.nouveau, index=True)
+    review_note: Mapped[str | None] = mapped_column(String(300))
+    alert_id: Mapped[str | None] = mapped_column(ForeignKey("alerts.id", ondelete="SET NULL"))
+    created_by_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    reviewed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Bulletin(Base):
     __tablename__ = "bulletins"
 

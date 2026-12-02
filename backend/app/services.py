@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .identifiers import classify_identifier
 from .models import PasswordResetCode, RefreshSession, User, VerificationCode, utcnow
-from .notifications import send_password_reset_code, send_verification_code
+from .notifications import send_account_credentials, send_password_reset_code, send_report_reviewed, send_verification_code
 from .schemas import TokenPair
 from .security import (
     create_access_token,
@@ -142,3 +142,33 @@ def default_channels(phone: str | None, email: str | None) -> list[str]:
     if email:
         channels.append("email")
     return channels
+
+
+def send_initial_credentials(user: User, password: str) -> str:
+    """Envoie le mot de passe provisoire d'un compte interne par e-mail (prioritaire) ou SMS (si
+    seulement un téléphone) ; renvoie le canal utilisé (`credentials_channel` de la réponse)."""
+    channel = "email" if user.email else "sms"
+    to = user.email if channel == "email" else user.phone
+    identifier = user.email or user.phone or user.username
+    try:
+        send_account_credentials(channel, to, identifier, password)
+    except Exception:
+        audit.exception("échec d'envoi des identifiants (%s) user=%s", channel, user.id)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Compte créé mais l'envoi des identifiants a échoué, "
+                                                          "réessayez de le communiquer manuellement.") from None
+    return channel
+
+
+def notify_report_author(user: User, message: str) -> None:
+    """Prévient l'auteur d'un signalement traité, par e-mail ou SMS selon ses canaux choisis --
+    jamais bloquant (une notification manquée ne doit pas faire échouer la vérification elle-même)."""
+    if "email" in (user.notification_channels or []) and user.email:
+        channel, to = "email", user.email
+    elif "sms" in (user.notification_channels or []) and user.phone:
+        channel, to = "sms", user.phone
+    else:
+        return
+    try:
+        send_report_reviewed(channel, to, message)
+    except Exception:
+        audit.exception("échec de notification de signalement (%s) user=%s", channel, user.id)

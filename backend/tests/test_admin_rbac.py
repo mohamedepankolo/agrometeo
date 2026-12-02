@@ -1,3 +1,4 @@
+from app import notifications
 from app.models import Role
 from conftest import PASSWORD
 
@@ -31,6 +32,44 @@ def test_admin_creates_internal_account(client, make_user, session):
     # le nouvel agent doit configurer la 2FA (rôle qui l'exige) ; le drapeau de changement de mot de passe est transmis
     tokens = session.login("agent@anam.bf", "MdpInitial123")
     assert tokens["must_change_password"] is True
+
+
+def test_admin_creates_account_without_password_sends_provisional_one(client, make_user, session):
+    make_user(Role.administrateur, email="admin2@anam.bf")
+    h = session.headers("admin2@anam.bf")
+    notifications.OUTBOX.clear()
+
+    r = client.post("/admin/users", headers=h,
+                    json={"email": "nouvel.agent@anam.bf", "role": "agent_anam", "full_name": "Nouvel Agent"})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["credentials_channel"] == "email" and body["must_change_password"] is True
+
+    sent = [m for m in notifications.OUTBOX if m["channel"] == "email" and m["to"] == "nouvel.agent@anam.bf"]
+    assert len(sent) == 1
+    password = sent[0]["message"].split("Mot de passe provisoire : ")[1].split(".")[0]
+    assert len(password) >= 8
+
+    tokens = session.login("nouvel.agent@anam.bf", password)
+    assert tokens["must_change_password"] is True
+
+
+def test_admin_creates_phone_only_account_sends_sms_credentials(client, make_user, session):
+    make_user(Role.administrateur, email="admin3@anam.bf")
+    h = session.headers("admin3@anam.bf")
+    notifications.OUTBOX.clear()
+
+    r = client.post("/admin/users", headers=h, json={"phone": "+22670001122", "role": "observateur"})
+    assert r.status_code == 201, r.text
+    assert r.json()["credentials_channel"] == "sms"
+    assert any(m["channel"] == "sms" and m["to"] == "+22670001122" for m in notifications.OUTBOX)
+
+
+def test_admin_account_without_contact_requires_explicit_password(client, make_user, session):
+    make_user(Role.administrateur, email="admin4@anam.bf")
+    h = session.headers("admin4@anam.bf")
+    r = client.post("/admin/users", headers=h, json={"username": "obs_local", "role": "observateur"})
+    assert r.status_code == 422
 
 
 def test_admin_role_changes_and_self_protection(client, make_user, session):

@@ -11,7 +11,7 @@ from .. import storage
 from ..config import get_settings
 from ..db import get_db
 from ..models import COMMUNES, User
-from ..models_content import Alert, Bulletin, ContentStatus, DeviceToken, ExternalDocument, Partner, UsageEvent
+from ..models_content import Alert, Bulletin, ContentStatus, DeviceToken, ExternalDocument, Partner, Report, UsageEvent
 from ..rbac import (
     PERMISSION_LABELS,
     ROLE_LABELS,
@@ -65,12 +65,24 @@ def roles_and_permissions():
 def get_media(path: str, token: str | None = Query(default=None, description="Token d'accès, pour lire un média non publié dans une balise <video>/<audio>"),
               user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
     """Fichier généré (audio, vidéo, image, PDF). Les médias des contenus **publiés** sont publics ; ceux
-    des brouillons ne sont lisibles que par le personnel (en-tête `Authorization`, ou `?token=`).
+    des brouillons ne sont lisibles que par le personnel (en-tête `Authorization`, ou `?token=`). Les
+    photos de **signalement** (`reports`) ne sont jamais publiques, quel que soit leur statut : seuls
+    leur auteur et le personnel peuvent les lire.
     Les URLs à utiliser sont fournies dans les champs `media` / `image_url` / `pdf_url` des contenus."""
     not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Fichier introuvable.")
     parts = path.split("/")
-    if len(parts) < 3 or parts[0] not in {"alerts", "bulletins", "avatars", "partners", "external_documents"}:
+    if len(parts) < 3 or parts[0] not in {"alerts", "bulletins", "avatars", "partners", "external_documents", "reports"}:
         raise not_found
+
+    def _staff_from_token_or_user() -> User | None:
+        staff = user
+        if staff is None and token:
+            try:
+                staff = user_from_token(db, token)
+            except HTTPException:
+                staff = None
+        return staff
+
     if parts[0] in ("avatars", "partners", "external_documents"):
         # Pas de notion de brouillon/publié pour ces 3 : avatar public dès l'envoi, logo de partenaire
         # public dès l'envoi, document externe public dès l'ingestion (publication automatique du
@@ -78,17 +90,19 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
         model = {"avatars": User, "partners": Partner, "external_documents": ExternalDocument}[parts[0]]
         if db.get(model, parts[1]) is None:
             raise not_found
+    elif parts[0] == "reports":
+        report = db.get(Report, parts[1])
+        if report is None:
+            raise not_found
+        staff = _staff_from_token_or_user()
+        if report.created_by_id != (staff.id if staff else None) and not has_permission(staff, "content:manage"):
+            raise not_found
     else:
         row = db.get(Alert if parts[0] == "alerts" else Bulletin, parts[1])
         if row is None:
             raise not_found
         if row.status != ContentStatus.published:
-            staff = user
-            if staff is None and token:
-                try:
-                    staff = user_from_token(db, token)
-                except HTTPException:
-                    staff = None
+            staff = _staff_from_token_or_user()
             if not has_permission(staff, "content:manage"):
                 raise not_found
     try:

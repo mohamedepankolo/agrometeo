@@ -11,8 +11,8 @@ from .. import services
 from ..db import get_db
 from ..models import Role, User, UserStatus
 from ..rbac import require_permission
-from ..schemas import CommuneStat, InternalAccountCreate, MessageResponse, RoleChange, UserList, UserOut
-from ..security import hash_password
+from ..schemas import CommuneStat, InternalAccountCreate, InternalAccountOut, MessageResponse, RoleChange, UserList, UserOut
+from ..security import hash_password, new_temp_password
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
 audit = logging.getLogger("auth.audit")
@@ -56,14 +56,18 @@ def get_user(user_id: str, _: User = Depends(require_permission("users:read")), 
     return _get_user(db, user_id)
 
 
-@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post("/users", response_model=InternalAccountOut, status_code=status.HTTP_201_CREATED)
 def create_internal_account(body: InternalAccountCreate, admin: User = Depends(require_permission("users:manage")),
                             db: Session = Depends(get_db)):
     """Crée un compte (agent ANAM, administrateur, responsable communal…), actif immédiatement.
-    L'utilisateur devra changer son mot de passe initial à sa première connexion."""
+    Sans `password` fourni, un mot de passe provisoire est généré et envoyé par e-mail (ou SMS si
+    seulement un téléphone) -- voir `credentials_channel` dans la réponse. L'utilisateur devra changer
+    son mot de passe à sa première connexion, qu'il soit provisoire ou fourni explicitement."""
     if services.find_conflicts(db, body.phone, body.email, body.username):
         raise HTTPException(status.HTTP_409_CONFLICT, "Un compte existe déjà avec cet identifiant.")
-    user = User(phone=body.phone, email=body.email, username=body.username, password_hash=hash_password(body.password),
+    temp_password = None if body.password else new_temp_password()
+    user = User(phone=body.phone, email=body.email, username=body.username,
+                password_hash=hash_password(body.password or temp_password),
                 full_name=body.full_name, role=body.role, status=UserStatus.active, commune=body.commune,
                 must_change_password=True)
     user.notification_channels = services.default_channels(user.phone, user.email)
@@ -74,7 +78,8 @@ def create_internal_account(body: InternalAccountCreate, admin: User = Depends(r
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Un compte existe déjà avec cet identifiant.") from None
     audit.info("compte interne créé user=%s role=%s par admin=%s", user.id, user.role.value, admin.id)
-    return user
+    channel = services.send_initial_credentials(user, temp_password) if temp_password else None
+    return InternalAccountOut(**UserOut.model_validate(user).model_dump(), credentials_channel=channel)
 
 
 @router.patch("/users/{user_id}/role", response_model=UserOut)

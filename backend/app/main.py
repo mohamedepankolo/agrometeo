@@ -26,6 +26,7 @@ from .routers import (
     partners,
     platform,
     reference,
+    reports,
 )
 from .seed import seed_reference_data
 
@@ -112,7 +113,7 @@ async def security_headers(request: Request, call_next):
 
 
 _routers = [auth, me, platform, reference, bulletins, alerts, advisories, observations, forecasts, admin, backoffice,
-           partners, external_documents]
+           partners, external_documents, reports]
 if _settings.dev_tools:
     _routers.append(dev)
 for module in _routers:

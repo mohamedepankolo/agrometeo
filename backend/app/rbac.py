@@ -27,6 +27,7 @@ ALL_PERMISSIONS = {
     "content:read",  # consulter bulletins, alertes, cartes
     "content:manage",  # créer / modifier bulletins, alertes, avis (brouillons)
     "content:publish",  # publier, annuler, diffuser
+    "reports:create",  # signaler un événement de terrain (≠ alerte officielle), voir les siens
     "observations:write",  # saisir des observations terrain
     "stats:read",  # tableau de bord, statistiques
     "users:read",  # consulter les comptes
@@ -39,6 +40,7 @@ PERMISSION_LABELS = {
     "content:read": "Consulter bulletins, alertes, avis et cartes",
     "content:manage": "Créer et modifier bulletins, alertes, avis (brouillons)",
     "content:publish": "Publier, annuler et diffuser les contenus",
+    "reports:create": "Signaler un événement de terrain et consulter ses propres signalements",
     "observations:write": "Saisir des observations de terrain",
     "stats:read": "Consulter le tableau de bord et les statistiques",
     "users:read": "Consulter les comptes utilisateurs",
@@ -57,10 +59,10 @@ ROLE_LABELS = {
 
 ROLE_PERMISSIONS: dict[Role, set[str]] = {
     Role.grand_public: {"content:read"},
-    Role.observateur: {"content:read", "observations:write"},
-    Role.responsable_communal: {"content:read", "stats:read"},
+    Role.observateur: {"content:read", "observations:write", "reports:create"},
+    Role.responsable_communal: {"content:read", "stats:read", "reports:create"},
     Role.agent_anam: {"content:read", "content:manage", "content:publish", "observations:write", "stats:read",
-                      "users:read"},
+                      "users:read", "reports:create"},
     Role.administrateur: set(ALL_PERMISSIONS),
 }
 

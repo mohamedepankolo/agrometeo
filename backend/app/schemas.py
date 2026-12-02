@@ -197,9 +197,11 @@ class VerifyContactRequest(BaseModel):
 
 
 class InternalAccountCreate(_Identity):
-    """Création d'un compte agent / administrateur / etc. par un administrateur."""
+    """Création d'un compte agent / administrateur / etc. par un administrateur. `password` facultatif :
+    absent, un mot de passe provisoire est généré et envoyé par e-mail (ou SMS si seulement un
+    téléphone) -- voir `credentials_channel` dans la réponse. Changement obligatoire à la 1re connexion."""
 
-    password: str = Password  # mot de passe initial, à changer à la 1re connexion
+    password: str | None = Field(default=None, min_length=8, max_length=128)
     role: Role
     full_name: str | None = Field(default=None, max_length=120)
     commune: str | None = None
@@ -210,7 +212,16 @@ class InternalAccountCreate(_Identity):
     def _one_identifier(self):
         if not (self.phone or self.email or self.username):
             raise ValueError("Fournir au moins un identifiant : phone, email ou username.")
+        if self.password is None and not (self.phone or self.email):
+            raise ValueError("Sans phone ni email pour envoyer un mot de passe provisoire, "
+                            "fournissez un password explicite.")
         return self
+
+
+class InternalAccountOut(UserOut):
+    credentials_channel: Literal["email", "sms"] | None = Field(
+        default=None, description="Canal par lequel le mot de passe provisoire a été envoyé (absent "
+                                  "si un password a été fourni explicitement à la création).")
 
 
 class RoleChange(BaseModel):

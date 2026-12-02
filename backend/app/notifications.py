@@ -190,3 +190,13 @@ def send_password_reset_code(channel: str, to: str, code: str, minutes: int) -> 
     get_sender(channel).send(to, f"ANAM : votre code de réinitialisation de mot de passe est {code}. "
                              f"Il expire dans {minutes} minutes. Si vous n'êtes pas à l'origine de cette "
                              "demande, ignorez ce message.", title="ANAM - réinitialisation du mot de passe")
+
+
+def send_account_credentials(channel: str, to: str, identifier: str, password: str) -> None:
+    get_sender(channel).send(
+        to, f"ANAM : votre compte a été créé ({identifier}). Mot de passe provisoire : {password}. "
+            "Vous devrez le changer à votre première connexion.", title="ANAM - accès à votre compte")
+
+
+def send_report_reviewed(channel: str, to: str, message: str) -> None:
+    get_sender(channel).send(to, message, title="ANAM - votre signalement")

@@ -45,19 +45,44 @@ def media_url(rel_path: str | None) -> str | None:
     return f"{get_settings().public_base_url.rstrip('/')}/media/{rel_path}"
 
 
-def save_upload(upload: UploadFile, dest_dir: Path, basename: str, expected: str) -> Path:
-    """Enregistre un fichier envoyé après avoir vérifié sa taille et son type réel (pas seulement l'extension)."""
-    limit = get_settings().max_upload_mb * 1024 * 1024
+def save_upload(upload: UploadFile, dest_dir: Path, basename: str, expected: str, max_mb: int | None = None,
+                strip_exif: bool = False) -> Path:
+    """Enregistre un fichier envoyé après avoir vérifié sa taille et son type réel (pas seulement
+    l'extension). `max_mb` remplace la limite globale (`max_upload_mb`) pour ce seul appel, utile pour
+    un type de contenu avec une limite propre (ex. photo de signalement, 5 Mo). `strip_exif=True`
+    ré-encode une image JPEG/PNG sans ses métadonnées EXIF (position GPS du téléphone, notamment --
+    sensible pour la photo d'un signalement, dont l'auteur peut vouloir rester discret)."""
+    limit = (max_mb or get_settings().max_upload_mb) * 1024 * 1024
     data = upload.file.read(limit + 1)
     if len(data) > limit:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                            f"Fichier trop volumineux (max {get_settings().max_upload_mb} Mo).")
+                            f"Fichier trop volumineux (max {max_mb or get_settings().max_upload_mb} Mo).")
     magic = next((m for m in _MAGIC[expected] if data.startswith(m)), None)
     if magic is None:
         label = "PDF" if expected == "pdf" else "JPEG ou PNG"
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Le fichier doit être un {label} valide.")
+    if strip_exif and expected == "image":
+        data = _reencode_without_exif(data) or data
     dest = dest_dir / f"{basename}{_EXT[magic]}"
     for old in dest_dir.glob(f"{basename}.*"):
         old.unlink(missing_ok=True)
     dest.write_bytes(data)
     return dest
+
+
+def _reencode_without_exif(data: bytes) -> bytes | None:
+    """Renvoie `data` ré-encodé sans métadonnées, ou None si la ré-écriture échoue (image corrompue,
+    format inattendu) -- l'appelant garde alors l'original plutôt que de faire échouer l'envoi pour
+    un nettoyage best-effort."""
+    try:
+        import io
+
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        out = io.BytesIO()
+        img.save(out, format=img.format)
+        return out.getvalue()
+    except Exception:  # noqa: BLE001 -- nettoyage best-effort, jamais bloquant
+        return None

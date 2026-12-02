@@ -15,7 +15,7 @@ from .. import module1_bridge as bridge
 from ..content_views import alert_out
 from ..db import get_db
 from ..models import User, utcnow
-from ..models_content import Alert, AlertType, AlertZone, ContentStatus, MediaStatus, Zone
+from ..models_content import Alert, AlertType, AlertZone, ContentStatus, MediaStatus, Report, Zone
 from ..rbac import get_optional_user, has_permission, require_permission
 from ..schemas_content import (
     AlertCreate,
@@ -117,14 +117,30 @@ def get_alert(alert_id: str, user: User | None = Depends(get_optional_user), db:
 def create_alert(body: AlertCreate, user: User = Depends(require_permission("content:manage")),
                  db: Session = Depends(get_db)):
     """Crée une alerte en brouillon. Étapes suivantes : `PUT /alerts/{id}/image`, `POST /alerts/{id}/media`
-    (génération des audios et vidéos), puis `POST /alerts/{id}/publish`."""
+    (génération des audios et vidéos), puis `POST /alerts/{id}/publish`.
+
+    `source_report_id` (facultatif) lie l'alerte au signalement dont elle est issue (voir
+    `POST /reports`) : la photo du signalement devient l'image de l'alerte si celle-ci n'en a pas
+    encore. Penser à appeler ensuite `POST /reports/{id}/review` (`valide`, `alert_id`) pour clore
+    le signalement."""
     _check_type_and_zones(db, body.alert_type_id, body.zone_ids)
+    report = get_or_404(db, Report, body.source_report_id, "Signalement") if body.source_report_id else None
     alert = Alert(alert_type_id=body.alert_type_id, level=body.level, raw_text=body.raw_text.strip(),
                   title=body.title or _title(db, body.alert_type_id, body.level.value), parsed=_parse(body.raw_text),
                   valid_until=body.valid_until, created_by=user.id)
     db.add(alert)
     db.flush()
     _set_zones(db, alert.id, body.zone_ids)
+    if report:
+        report.alert_id = alert.id
+        if report.photo_path:
+            # Copie physique dans le dossier de l'alerte (pas juste le chemin) : la photo d'un
+            # signalement reste privée indéfiniment (voir routers/platform.py), alors qu'une image
+            # d'alerte devient publique à la publication -- il en faut deux fichiers distincts.
+            src = storage.absolute(report.photo_path)
+            dest = storage.content_dir("alerts", alert.id) / f"image{src.suffix}"
+            dest.write_bytes(src.read_bytes())
+            alert.image_path = storage.rel(dest)
     db.commit()
     return alert_out(db, alert, staff=True)
 

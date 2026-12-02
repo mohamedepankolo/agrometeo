@@ -76,6 +76,12 @@ def new_verification_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+def new_temp_password() -> str:
+    """Mot de passe provisoire d'un compte créé par un administrateur, envoyé par e-mail/SMS puis
+    changé obligatoirement à la 1re connexion (`User.must_change_password`)."""
+    return secrets.token_urlsafe(9)
+
+
 def hash_code(code: str) -> str:
     return hmac.new(get_settings().jwt_secret.encode(), code.encode(), hashlib.sha256).hexdigest()
 

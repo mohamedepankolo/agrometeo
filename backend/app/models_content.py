@@ -127,6 +127,17 @@ class Partner(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class PartnerZone(Base):
+    """Zones attribuées à un partenaire (ex. Reclim actif à Kaya et Ziniaré) -- plusieurs partenaires
+    peuvent couvrir la même zone, pas de contrainte d'exclusivité. Table de liaison simple (pas de
+    relation ORM dans ce projet, voir CLAUDE.md) : jointure manuelle côté routeur."""
+
+    __tablename__ = "partner_zones"
+
+    partner_id: Mapped[str] = mapped_column(ForeignKey("partners.id", ondelete="CASCADE"), primary_key=True)
+    zone_id: Mapped[str] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"), primary_key=True)
+
+
 class Bulletin(Base):
     __tablename__ = "bulletins"
 

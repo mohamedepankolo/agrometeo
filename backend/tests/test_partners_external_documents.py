@@ -1,4 +1,7 @@
+from sqlalchemy import select
+
 from app import media_jobs
+from app.models_content import Zone
 from conftest import SAMPLES
 
 DECADAIRE_PDF = (SAMPLES / "Bulletin_today.pdf").read_bytes()
@@ -18,6 +21,7 @@ def test_partner_crud(client, staff):
     assert r.status_code == 201, r.text
     partner = r.json()
     assert partner["name"] == "Reclim" and partner["logo_url"] is None and partner["description"] is None
+    assert partner["zones"] == []
 
     assert client.post("/partners", headers=staff(), data={"name": "Reclim"}).status_code == 409
 
@@ -29,6 +33,40 @@ def test_partner_crud(client, staff):
 
     assert client.delete(f"/partners/{partner['id']}", headers=staff()).status_code == 204
     assert not any(p["id"] == partner["id"] for p in client.get("/partners").json())
+
+
+def test_partner_zones_assignment(client, staff, db):
+    kaya = db.scalar(select(Zone).where(Zone.name == "Kaya"))
+    ziniare = db.scalar(select(Zone).where(Zone.name == "Ziniaré"))
+
+    # creation avec zones (plusieurs valeurs du meme champ de formulaire)
+    r = client.post("/partners", headers=staff(), data={"name": "Reclim", "zone_ids": [kaya.id, ziniare.id]})
+    assert r.status_code == 201, r.text
+    partner = r.json()
+    assert {z["name"] for z in partner["zones"]} == {"Kaya", "Ziniaré"}
+
+    # une zone peut etre partagee par un second partenaire (pas d'exclusivite)
+    r2 = client.post("/partners", headers=staff(), data={"name": "Autre Partenaire", "zone_ids": [kaya.id]})
+    assert r2.status_code == 201
+    assert {z["name"] for z in r2.json()["zones"]} == {"Kaya"}
+
+    # zone inconnue -> 422, rien de cree
+    r3 = client.post("/partners", headers=staff(), data={"name": "Partenaire Invalide", "zone_ids": ["id-inexistant"]})
+    assert r3.status_code == 422
+    assert not any(p["name"] == "Partenaire Invalide" for p in client.get("/partners").json())
+
+    # remplacement complet de la liste via PATCH
+    r4 = client.patch(f"/partners/{partner['id']}", headers=staff(), json={"zone_ids": [ziniare.id]})
+    assert r4.status_code == 200
+    assert {z["name"] for z in r4.json()["zones"]} == {"Ziniaré"}
+
+    # vider la liste
+    r5 = client.patch(f"/partners/{partner['id']}", headers=staff(), json={"zone_ids": []})
+    assert r5.status_code == 200 and r5.json()["zones"] == []
+
+    # absence du champ zone_ids -> inchange
+    r6 = client.patch(f"/partners/{partner['id']}", headers=staff(), json={"description": "sans toucher aux zones"})
+    assert r6.status_code == 200 and r6.json()["zones"] == []
 
 
 # ------------------------------------------------------------ type/partenaire sur POST /bulletins

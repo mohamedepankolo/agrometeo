@@ -220,12 +220,15 @@ class PartnerOut(BaseModel):
     name: str
     logo_url: str | None
     description: str | None
+    zones: list[ZoneOut]
     created_at: datetime
 
 
 class PartnerUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = None
+    zone_ids: list[str] | None = Field(default=None, description="Remplace la liste complète des zones "
+                                                                  "attribuées ; absent = inchangé, [] = aucune.")
 
 
 # ------------------------------------------------------------------ documents externes (scraper)

@@ -1,3 +1,4 @@
+from app import media_jobs
 from conftest import SAMPLES
 
 DECADAIRE_PDF = (SAMPLES / "Bulletin_today.pdf").read_bytes()
@@ -53,6 +54,7 @@ def test_bulletin_defaults_to_quotidien_and_general_partner(client, staff):
     assert b["partner_id"] is None and b["partner_name"] is None
     assert b["parsed"]["observed"] and b["parsed"]["forecast"]
 
+    media_jobs.wait_idle()
     full = client.get(f"/bulletins/{b['id']}", headers=staff()).json()
     assert full["media"]["status"] == "ready"
 

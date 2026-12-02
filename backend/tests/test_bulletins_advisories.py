@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from app import notifications
+from app import media_jobs, notifications
 from app.models import Role
 from conftest import SAMPLES
 
@@ -23,6 +23,7 @@ def test_bulletin_import_uses_real_pdf_parsing(client, staff):
     assert b["parsed"]["observed"] and b["parsed"]["forecast"] and isinstance(b["parsed"]["advice"], list)
     assert b["pdf_url"].endswith("/bulletin.pdf")
 
+    media_jobs.wait_idle()
     full = client.get(f"/bulletins/{b['id']}", headers=staff()).json()
     assert full["media"]["status"] == "ready" and set(full["media"]["files"]) == {"fr", "en", "mos"}
     assert full["texts"]["fr"] == "Texte français lu."
@@ -55,6 +56,7 @@ def test_bulletin_publish_broadcast_and_visibility(client, staff, make_user):
 def test_bulletin_latest_is_the_most_recent_by_issue_date(client, staff):
     old = _import(client, staff).json()["id"]
     new = _import(client, staff).json()["id"]
+    media_jobs.wait_idle()  # publish refuse (409) tant que la génération est "processing"
     from app import db as dbmod
     from app.models_content import Bulletin
 
@@ -72,6 +74,7 @@ def test_bulletin_latest_is_the_most_recent_by_issue_date(client, staff):
 def test_bulletin_list_filters_by_date(client, staff):
     old = _import(client, staff).json()["id"]
     new = _import(client, staff).json()["id"]
+    media_jobs.wait_idle()  # publish refuse (409) tant que la génération est "processing"
     from app import db as dbmod
     from app.models_content import Bulletin
 
@@ -99,6 +102,7 @@ def test_bulletin_rejects_bad_files(client, staff):
 
 def test_bulletin_regenerate_media_and_share_kit(client, staff):
     bid = _import(client, staff).json()["id"]
+    media_jobs.wait_idle()  # sinon la régénération refuse (409) : génération initiale déjà "processing"
     assert client.post(f"/bulletins/{bid}/media", headers=staff()).status_code == 202
     kit = client.get(f"/bulletins/{bid}/share-kit", headers=staff()).json()
     assert kit["text"]["fr"].startswith("🌦️ *Bulletin agrométéorologique - 17 Septembre 2026 à 12 h*")

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import module1_bridge
+from app import media_jobs, module1_bridge
 from conftest import SAMPLES, _fake_media
 
 ALERT_TEXT = (SAMPLES / "alerte1.txt").read_text(encoding="utf-8")
@@ -90,6 +90,7 @@ def test_alert_is_delivered_without_english_when_translation_quota_is_exhausted(
     img = (SAMPLES / "alerte1.jpg").read_bytes()
     client.put(f"/alerts/{a['id']}/image", headers=staff(), files={"file": ("a.jpg", img, "image/jpeg")})
     client.post(f"/alerts/{a['id']}/media", headers=staff())
+    media_jobs.wait_idle()
 
     media = client.get(f"/alerts/{a['id']}", headers=staff()).json()["media"]
     assert media["status"] == "ready" and set(media["files"]) == {"fr", "mos"}

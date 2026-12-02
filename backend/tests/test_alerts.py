@@ -1,6 +1,6 @@
 from sqlalchemy import select
 
-from app import notifications
+from app import media_jobs, notifications
 from app.models import Language, Role
 from app.models_content import DeviceToken, Zone
 from conftest import SAMPLES
@@ -68,6 +68,7 @@ def test_alert_full_lifecycle(client, staff, make_user, db):
     assert _with_image(client, staff, aid).status_code == 200
     r = client.post(f"/alerts/{aid}/media", headers=staff())
     assert r.status_code == 202
+    media_jobs.wait_idle()
     ready = client.get(f"/alerts/{aid}", headers=staff()).json()
     assert ready["media"]["status"] == "ready"
     assert set(ready["media"]["files"]) == {"fr", "en", "mos"}
@@ -212,6 +213,7 @@ def test_failed_generation_is_reported(client, staff, monkeypatch):
     a = _new_alert(client, staff)
     _with_image(client, staff, a["id"])
     client.post(f"/alerts/{a['id']}/media", headers=staff())
+    media_jobs.wait_idle()
     media = client.get(f"/alerts/{a['id']}", headers=staff()).json()["media"]
     assert media["status"] == "failed" and "CITADEL" in media["error"]
     # on peut publier une alerte sans média (diffusion texte) et relancer plus tard
@@ -235,6 +237,7 @@ def test_alert_without_zone_reaches_everyone_and_language_is_respected(client, s
     a = _new_alert(client, staff, ())
     _with_image(client, staff, a["id"])
     client.post(f"/alerts/{a['id']}/media", headers=staff())
+    media_jobs.wait_idle()
     client.post(f"/alerts/{a['id']}/publish", headers=staff())
     by_to = {m["to"]: m["message"] for m in notifications.OUTBOX if m["channel"] == "email"}
     assert "Texte français lu." in by_to["fr@x.bf"] and "English text read." in by_to[en.email]

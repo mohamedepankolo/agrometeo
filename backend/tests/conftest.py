@@ -20,7 +20,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import db as dbmod  # noqa: E402
-from app import notifications, security  # noqa: E402
+from app import media_jobs, notifications, security  # noqa: E402
 from app.main import app  # noqa: E402
 from app import module1_bridge  # noqa: E402
 from app.models import Language, Role, User, UserStatus  # noqa: E402
@@ -48,6 +48,10 @@ def clock(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fresh_db():
+    # La génération média tourne sur des threads démons dédiés, indépendants du cycle de la requête
+    # (voir media_jobs.py) : un job encore en cours à la fin d'un test pourrait sinon continuer à
+    # écrire en base pendant que le test SUIVANT a déjà fait `drop_all`/`init_db` ci-dessous.
+    media_jobs.wait_idle()
     dbmod.Base.metadata.drop_all(dbmod.get_engine())
     dbmod.init_db()
     seeder = dbmod.new_session()

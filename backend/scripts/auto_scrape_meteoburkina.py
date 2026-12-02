@@ -86,6 +86,18 @@ def login() -> str:
     return r.json()["access_token"]
 
 
+def _authed(method: str, url: str, headers: dict, **kwargs) -> requests.Response:
+    """Requête authentifiée ; si le token a expiré (401), se reconnecte une fois et réessaie.
+    Un passage complet (14 types, gros rattrapage initial) peut dépasser la durée de vie du
+    token -- constaté en prod : le rattrapage de bulletin-quotidien seul a pris ~30 min, faisant
+    échouer les 13 types suivants en 401 d'un coup, sans que rien ne soit retenté."""
+    r = requests.request(method, url, headers=headers, **kwargs)
+    if r.status_code == 401:
+        headers["Authorization"] = f"Bearer {login()}"
+        r = requests.request(method, url, headers=headers, **kwargs)
+    return r
+
+
 def new_entries_since(list_path: str, known_detail_url: str | None) -> list[dict]:
     """Parcourt la page de liste (et sa pagination) jusqu'à retrouver `known_detail_url` (ou liste
     vide, ou MAX_PAGES atteint) ; renvoie les entrées plus récentes que lui, les plus récentes en
@@ -139,8 +151,8 @@ def main() -> int:
     total_ingested = 0
     for slug, list_path in TYPES:
         try:
-            r = requests.get(f"{BASE_URL}/external-documents/latest", params={"source_type": slug},
-                             headers=headers, timeout=20)
+            r = _authed("GET", f"{BASE_URL}/external-documents/latest", headers,
+                        params={"source_type": slug}, timeout=20)
             r.raise_for_status()
             known_detail_url = r.json()
             entries = new_entries_since(list_path, known_detail_url)
@@ -171,8 +183,8 @@ def main() -> int:
                 files = {"file": ("document.pdf", pdf_resp.content, "application/pdf")}
                 data = {"source_type": slug, "source_url": entry["detail_url"],
                         "title": entry["title"] or slug, "published_label": entry["title"]}
-                ir = requests.post(f"{BASE_URL}/external-documents/ingest", data=data, files=files,
-                                   headers=headers, timeout=120)
+                ir = _authed("POST", f"{BASE_URL}/external-documents/ingest", headers,
+                             data=data, files=files, timeout=120)
                 if ir.status_code == 409:
                     continue  # déjà ingéré entre-temps
                 if ir.status_code != 201:

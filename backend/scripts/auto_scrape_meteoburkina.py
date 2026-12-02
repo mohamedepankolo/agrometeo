@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import os
 import sys
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin
 
 import pyotp
 import requests
@@ -114,7 +114,11 @@ def new_entries_since(list_path: str, known_detail_url: str | None) -> list[dict
         page_entries = []
         for a in soup.find_all("a", href=True):
             href = a["href"]
-            if not href.startswith(prefix) or href.rstrip("/") == list_path.rstrip("/"):
+            # Les hrefs du site sont percent-encodés (ex. "%C3%A9" pour "é") ; `list_path` est en
+            # clair -- décoder avant de comparer, sinon tout type dont le slug contient un accent
+            # (ex. bulletin-de-suivi-de-la-sécheresse) ne trouve jamais aucune entrée, silencieusement.
+            decoded_href = unquote(href)
+            if not decoded_href.startswith(prefix) or decoded_href.rstrip("/") == list_path.rstrip("/"):
                 continue
             detail_url = urljoin(SITE_BASE, href)
             if detail_url in seen_on_page:

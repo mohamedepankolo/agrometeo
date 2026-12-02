@@ -36,7 +36,9 @@ from ..pdf_text import extract_text
 _SOMMAIRE = re.compile(r"\bSOMMAIRE\b", re.IGNORECASE)
 _SITUATION_HEADING = re.compile(r"\bSituation\s+\w+", re.IGNORECASE)
 _SUBSECTION_HEADING = re.compile(r"\bI\.1\b|\d\.\d\.\d|\n\s*I{1,2}\.\s*[A-ZÉ]")
-_PERSPECTIVES_HEADING = re.compile(r"Perspectives pour la p[ée]riode du[^\n]*", re.IGNORECASE)
+_PERSPECTIVES_HEADING = re.compile(
+    r"(?:^|\n)\s*(?:[IVX]{1,3}\.?\s*|\d\.\d\.\d\s*)?Perspectives\b[^\n]*", re.MULTILINE
+)
 _CONSEILS_HEADING = re.compile(
     r"Conseils-applications\s*:|Avis et conseils agrom[ée]t[ée]orologiques|conseils pratiques",
     re.IGNORECASE,
@@ -89,7 +91,12 @@ def parse(pdf_path: Path) -> dict:
 
     sommaire_m = _SOMMAIRE.search(raw_text)
     situation_m = _SITUATION_HEADING.search(raw_text)
-    perspectives_m = _PERSPECTIVES_HEADING.search(raw_text)
+    # Le dernier titre "Perspectives" du document est la synthèse météo à court terme qu'on veut
+    # (ex. "1.5.2 Perspectives pour la période du 23 au 29 février 2024") ; un premier titre plus
+    # large ("Perspectives pour la troisième décade...") ouvre la section mais n'est jamais suivi
+    # directement de texte de prévision -- on l'ignore en prenant la dernière occurrence.
+    perspectives_matches = list(_PERSPECTIVES_HEADING.finditer(raw_text))
+    perspectives_m = perspectives_matches[-1] if perspectives_matches else None
     if not sommaire_m or not situation_m or not perspectives_m:
         raise BulletinFormatError(
             "Format de bulletin décadaire non reconnu (ni le format RECLIM, ni le gabarit public "

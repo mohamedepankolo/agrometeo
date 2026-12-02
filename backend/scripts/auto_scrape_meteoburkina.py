@@ -138,41 +138,54 @@ def main() -> int:
 
     total_ingested = 0
     for slug, list_path in TYPES:
-        r = requests.get(f"{BASE_URL}/external-documents/latest", params={"source_type": slug},
-                         headers=headers, timeout=20)
-        r.raise_for_status()
-        known_detail_url = r.json()
+        try:
+            r = requests.get(f"{BASE_URL}/external-documents/latest", params={"source_type": slug},
+                             headers=headers, timeout=20)
+            r.raise_for_status()
+            known_detail_url = r.json()
+            entries = new_entries_since(list_path, known_detail_url)
+        except requests.RequestException as exc:
+            # Un incident réseau (site source ou API) ne doit pas empêcher d'essayer les 13 autres
+            # types : on reprendra ce type-ci au prochain passage cron (toutes les 2h).
+            log(f"[{slug}] echec reseau pendant la recherche de nouvelles entrées, ignoré ce passage : {exc}")
+            continue
 
-        entries = new_entries_since(list_path, known_detail_url)
         if not entries:
             continue
         log(f"[{slug}] {len(entries)} nouvelle(s) entrée(s) détectée(s)")
 
         for entry in reversed(entries):  # du plus ancien au plus récent : ingère dans l'ordre chronologique
-            pdf_url = find_pdf_url(entry["detail_url"])
-            if not pdf_url:
-                log(f"  pas de PDF trouvé sur {entry['detail_url']}, ignoré")
-                continue
+            try:
+                pdf_url = find_pdf_url(entry["detail_url"])
+                if not pdf_url:
+                    log(f"  pas de PDF trouvé sur {entry['detail_url']}, ignoré")
+                    continue
 
-            pdf_resp = requests.get(pdf_url, timeout=60)
-            if pdf_resp.status_code != 200 or not pdf_resp.content.startswith(b"%PDF"):
-                log(f"  echec du telechargement du PDF ({pdf_resp.status_code}) : {pdf_url}")
-                continue
+                pdf_resp = requests.get(pdf_url, timeout=60)
+                if pdf_resp.status_code != 200 or not pdf_resp.content.startswith(b"%PDF"):
+                    log(f"  echec du telechargement du PDF ({pdf_resp.status_code}) : {pdf_url}")
+                    continue
 
-            # NB : la clé de dédoublonnage côté API est `source_url`, ici la page de DÉTAIL (stable et
-            # lisible), pas l'URL du PDF (identifiants numériques non séquentiels sur meteoburkina.bf).
-            files = {"file": ("document.pdf", pdf_resp.content, "application/pdf")}
-            data = {"source_type": slug, "source_url": entry["detail_url"],
-                    "title": entry["title"] or slug, "published_label": entry["title"]}
-            ir = requests.post(f"{BASE_URL}/external-documents/ingest", data=data, files=files,
-                               headers=headers, timeout=120)
-            if ir.status_code == 409:
-                continue  # déjà ingéré entre-temps
-            if ir.status_code != 201:
-                log(f"  echec de l'ingestion ({ir.status_code}) : {ir.text[:300]}")
+                # NB : la clé de dédoublonnage côté API est `source_url`, ici la page de DÉTAIL (stable
+                # et lisible), pas l'URL du PDF (identifiants numériques non séquentiels sur le site).
+                files = {"file": ("document.pdf", pdf_resp.content, "application/pdf")}
+                data = {"source_type": slug, "source_url": entry["detail_url"],
+                        "title": entry["title"] or slug, "published_label": entry["title"]}
+                ir = requests.post(f"{BASE_URL}/external-documents/ingest", data=data, files=files,
+                                   headers=headers, timeout=120)
+                if ir.status_code == 409:
+                    continue  # déjà ingéré entre-temps
+                if ir.status_code != 201:
+                    log(f"  echec de l'ingestion ({ir.status_code}) : {ir.text[:300]}")
+                    continue
+                total_ingested += 1
+                log(f"  ok : {entry['title']}")
+            except requests.RequestException as exc:
+                # Idem : un incident réseau sur UNE entrée ne doit pas faire perdre les entrées
+                # suivantes (ni les 13 autres types) -- celle-ci sera retentée au prochain passage,
+                # puisqu'elle n'a pas été marquée comme ingérée côté API.
+                log(f"  echec reseau sur {entry['detail_url']}, ignoré ce passage : {exc}")
                 continue
-            total_ingested += 1
-            log(f"  ok : {entry['title']}")
 
     log(f"termine : {total_ingested} nouveau(x) document(s) ingere(s)")
     return 0

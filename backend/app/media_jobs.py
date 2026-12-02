@@ -32,22 +32,27 @@ def _store_result(row, result: dict) -> None:
 
 
 def _run(model, content_id: str, generate) -> None:
-    db = new_session()
-    try:
-        row = db.get(model, content_id)
-        if row is None:
-            return
+    # La connexion DB n'est ouverte qu'une fois le jeton `_SLOTS` obtenu (pas avant) : sinon, dès
+    # qu'il y a plus de jobs en attente que de connexions dans le pool (ex. rattrapage du scraper
+    # qui promeut des dizaines de bulletins d'un coup), chaque thread en attente du sémaphore garde
+    # une connexion ouverte sans rien en faire, épuisant le pool pour TOUTES les requêtes (y compris
+    # /auth/login) -- constaté en prod (sqlalchemy.exc.TimeoutError: QueuePool ... overflow reached).
+    with _SLOTS:
+        db = new_session()
         try:
-            with _SLOTS:
+            row = db.get(model, content_id)
+            if row is None:
+                return
+            try:
                 result = generate(row)
-            _store_result(row, result)
-        except Exception as exc:  # noqa: BLE001 — l'erreur est rapportée au client, pas perdue
-            log.exception("génération des médias échouée (%s %s)", model.__tablename__, content_id)
-            row.media_status = MediaStatus.failed
-            row.media_error = f"{type(exc).__name__}: {exc}"[:500]
-        db.commit()
-    finally:
-        db.close()
+                _store_result(row, result)
+            except Exception as exc:  # noqa: BLE001 — l'erreur est rapportée au client, pas perdue
+                log.exception("génération des médias échouée (%s %s)", model.__tablename__, content_id)
+                row.media_status = MediaStatus.failed
+                row.media_error = f"{type(exc).__name__}: {exc}"[:500]
+            db.commit()
+        finally:
+            db.close()
 
 
 def run_alert_media(alert_id: str) -> None:

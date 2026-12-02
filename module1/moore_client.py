@@ -298,11 +298,20 @@ def tts_moore_long(text_moore: str, out_path="tts_output.wav", sclient: MooreCli
         return sclient.tts_moore(text_moore, out_path=out_path)
 
     import tempfile
+    import threading
+    import uuid
 
+    # `os.getpid()` seul ne suffit pas à distinguer deux appels concurrents : le backend génère
+    # plusieurs bulletins/alertes en parallèle dans des THREADS du même processus (voir
+    # app/media_jobs.py), qui partagent donc le même PID -- deux appels simultanés écrivaient alors
+    # sur le même chemin temporaire, l'un supprimant le fichier pendant que l'autre le lisait encore
+    # (FileNotFoundError constaté en prod). `threading.get_ident()` + un jeton aléatoire par appel
+    # rendent le chemin unique même pour deux appels sur le même thread réutilisé par le pool.
+    call_token = f"{os.getpid()}_{threading.get_ident()}_{uuid.uuid4().hex[:8]}"
     tmp_paths: list[Path] = []
     try:
         for i, block in enumerate(blocks):
-            tmp = Path(tempfile.gettempdir()) / f"_tts_block_{os.getpid()}_{i}.wav"
+            tmp = Path(tempfile.gettempdir()) / f"_tts_block_{call_token}_{i}.wav"
             sclient.tts_moore(block, out_path=tmp)
             tmp_paths.append(tmp)
         return _concat_wavs(tmp_paths, Path(out_path))

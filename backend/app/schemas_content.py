@@ -619,6 +619,9 @@ class StationOut(BaseModel):
     name: str
     latitude: float
     longitude: float
+    external_id: str | None = Field(default=None, description="Code stable de l'export Excel officiel (ex. \"200078W\") ; "
+                                                              "absent pour une station connue seulement via l'ancien format GeoJSON")
+    station_kind: str | None = Field(default=None, description="Type de capteur (ex. \"ADCON\", \"CLASSIQUE\", \"PULSONIC\")")
 
 
 class StationObservationOut(BaseModel):

@@ -29,3 +29,12 @@ def read_export(path: Path) -> dict:
     import geojson_reader
 
     return geojson_reader.read_export(path)
+
+
+def read_export_xlsx(path: Path) -> dict:
+    """Lit un export Excel officiel de stations (format réel, voir module2/README.md) :
+    `{"kind", "date", "records"}`, records avec `external_id`/`station_kind` en plus."""
+    _load()
+    import xlsx_reader
+
+    return xlsx_reader.read_export(path)

@@ -36,6 +36,9 @@ netCDF4>=1.6
 numpy>=1.26
 shapely>=2.0  # moyenne par polygone (contour réel de commune) plutôt que par point, voir module3/README.md
 
+# Export Excel officiel des stations météo du Module 2 (format réel, voir module2/README.md)
+openpyxl>=3.1
+
 # Tests
 pytest>=8
 

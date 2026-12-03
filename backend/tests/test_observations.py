@@ -15,6 +15,17 @@ from app.config import get_settings
 from app.models import Role
 
 
+def _write_xlsx(path: Path, columns: list[str], rows: list[list]) -> None:
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(columns)
+    for row in rows:
+        ws.append(row)
+    wb.save(path)
+
+
 def _write_geojson(path: Path, kind_props: dict, date: str, stations: dict[str, tuple[float, float]]) -> None:
     """`stations` : {nom: (lat, lon)}. `kind_props` : valeurs communes à toutes les stations pour
     ce fichier (ex. {"tmin": 20.0, "tmax": 30.0})."""
@@ -193,3 +204,110 @@ def test_list_observations_filters_by_date(client, staff, incoming):
 
     r = client.get("/observations")
     assert len(r.json()) == 4  # deux jours x deux stations, sans filtre
+
+
+# ============================================================== format Excel officiel (2026-12-03)
+
+_XLSX_TMIN_TMAX_COLS = ["EG_GH_ID", "YEAR", "MONTH", "DAY", "Stations", "TMIN", "TMAX", "Longitude", "Latitude", "Type"]
+_XLSX_RR_COLS = ["EG_GH_ID", "PARAMETER", "YEAR", "MONTH", "DAY", "VALUE", "Stations", "Longitude", "Latitude", "Type"]
+_XLSX_UMIN_UMAX_COLS = ["EG_GH_ID", "YEAR", "MONTH", "DAY", "Stations", "UMIN", "UMAX", "Longitude", "Latitude", "Type"]
+
+
+def test_xlsx_reader_detects_kind_and_parses_records(incoming):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "module2"))
+    import xlsx_reader
+
+    path = incoming / "ExportTMIN_TMAX_20261130.xlsx"
+    _write_xlsx(path, _XLSX_TMIN_TMAX_COLS, [
+        ["200132W", 2026, 11, 30, "Orodara", 16.8, 35.2, -4.908670, 10.980888, "ADCON"],
+        ["200099W", 2026, 11, 30, "Bobo-Dioulasso", 20.0, 35.3, -4.347839, 11.157519, "CLASSIQUE"],
+    ])
+    export = xlsx_reader.read_export(path)
+    assert export["kind"] == "temperature"
+    assert export["date"] == "2026-11-30"
+    record = next(r for r in export["records"] if r["station"] == "Orodara")
+    assert record["tmin"] == 16.8 and record["tmax"] == 35.2
+    assert record["external_id"] == "200132W"
+    assert record["station_kind"] == "ADCON"
+
+
+def test_xlsx_reader_rejects_mixed_dates(incoming):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "module2"))
+    import xlsx_reader
+
+    path = incoming / "bad.xlsx"
+    _write_xlsx(path, _XLSX_RR_COLS, [
+        ["200132W", "RR", 2026, 11, 30, 0, "Orodara", -4.908670, 10.980888, "ADCON"],
+        ["200099W", "RR", 2026, 11, 29, 1, "Bobo-Dioulasso", -4.347839, 11.157519, "ADCON"],
+    ])
+    with pytest.raises(ValueError, match="Date incohérente"):
+        xlsx_reader.read_export(path)
+
+
+def test_ingest_xlsx_creates_station_with_external_id_and_kind(client, staff, incoming):
+    _write_xlsx(incoming / "ExportTMIN_TMAX_20261130.xlsx", _XLSX_TMIN_TMAX_COLS, [
+        ["200132W", 2026, 11, 30, "Orodara-test", 16.8, 35.2, -4.908670, 10.980888, "ADCON"],
+    ])
+    r = client.post("/observations/ingest", json={"filename": "ExportTMIN_TMAX_20261130.xlsx"},
+                    headers=staff(Role.agent_anam))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"kind": "temperature", "observed_date": "2026-11-30",
+                        "stations_created": 1, "stations_updated": 0}
+
+    [station] = [s for s in client.get("/observations/stations").json() if s["name"] == "Orodara-test"]
+    assert station["external_id"] == "200132W"
+    assert station["station_kind"] == "ADCON"
+
+    [obs] = client.get("/observations", params={"station_name": "Orodara-test"}).json()
+    assert obs["temp_min_c"] == 16.8 and obs["temp_max_c"] == 35.2
+
+
+def test_ingest_xlsx_matches_existing_station_by_external_id_even_if_name_changes(client, staff, incoming):
+    """Le code (`EG_GH_ID`) prime sur le nom : si l'ANAM renomme une station d'un export à l'autre,
+    on ne doit pas créer un doublon tant que le code reste le même."""
+    _write_xlsx(incoming / "d1.xlsx", _XLSX_TMIN_TMAX_COLS, [
+        ["200132W", 2026, 11, 29, "Orodara", 15.0, 34.0, -4.908670, 10.980888, "ADCON"],
+    ])
+    client.post("/observations/ingest", json={"filename": "d1.xlsx"}, headers=staff(Role.agent_anam))
+
+    _write_xlsx(incoming / "d2.xlsx", _XLSX_TMIN_TMAX_COLS, [
+        ["200132W", 2026, 11, 30, "Orodara (renommee)", 16.8, 35.2, -4.908670, 10.980888, "ADCON"],
+    ])
+    client.post("/observations/ingest", json={"filename": "d2.xlsx"}, headers=staff(Role.agent_anam))
+
+    stations = client.get("/observations/stations").json()
+    assert len([s for s in stations if s["external_id"] == "200132W"]) == 1
+
+
+def test_ingest_xlsx_backfills_external_id_on_station_known_only_by_name(client, staff, incoming):
+    """Une station créée via l'ancien format GeoJSON (pas de code) est ensuite rattachée par nom à
+    son premier import Excel, qui complète son `external_id`/`station_kind` plutôt que d'ignorer
+    l'info ou de créer un doublon."""
+    _write_geojson(incoming / "exporttemp.geojson", {"tmin": 20.0, "tmax": 30.0}, "2026-10-08",
+                   {"Orodara": (10.980888, -4.908670)})
+    client.post("/observations/ingest", json={"filename": "exporttemp.geojson"}, headers=staff(Role.agent_anam))
+
+    _write_xlsx(incoming / "ExportTMIN_TMAX_20261130.xlsx", _XLSX_TMIN_TMAX_COLS, [
+        ["200132W", 2026, 11, 30, "Orodara", 16.8, 35.2, -4.908670, 10.980888, "ADCON"],
+    ])
+    client.post("/observations/ingest", json={"filename": "ExportTMIN_TMAX_20261130.xlsx"}, headers=staff(Role.agent_anam))
+
+    [station] = client.get("/observations/stations").json()
+    assert station["external_id"] == "200132W"
+    assert station["station_kind"] == "ADCON"
+
+
+def test_ingest_xlsx_rainfall(client, staff, incoming):
+    _write_xlsx(incoming / "ExportRR_20261130.xlsx", _XLSX_RR_COLS, [
+        ["200132W", "RR", 2026, 11, 30, 5, "Orodara-rr-test", -4.908670, 10.980888, "ADCON"],
+    ])
+    r = client.post("/observations/ingest", json={"filename": "ExportRR_20261130.xlsx"}, headers=staff(Role.agent_anam))
+    assert r.status_code == 200, r.text
+    assert r.json()["kind"] == "pluviometrie"
+
+    [obs] = client.get("/observations", params={"station_name": "Orodara-rr-test"}).json()
+    assert obs["rainfall_mm"] == 5

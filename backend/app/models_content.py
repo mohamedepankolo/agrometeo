@@ -370,6 +370,13 @@ class Station(Base):
     name: Mapped[str] = mapped_column(String(80), unique=True)
     latitude: Mapped[float] = mapped_column(Float)
     longitude: Mapped[float] = mapped_column(Float)
+    # Code stable de l'export Excel officiel (ex. "200078W", colonne EG_GH_ID) -- absent des
+    # anciens exports GeoJSON (échantillon ponctuel, jamais vraiment exploité). Permet d'identifier
+    # une station de façon fiable même en cas de quasi-doublon de nom (voir module2/README.md) ;
+    # NULL pour une station connue seulement via l'ancien format.
+    external_id: Mapped[str | None] = mapped_column(String(20), unique=True, index=True)
+    # Type de capteur tel que fourni par l'ANAM (ex. "ADCON", "CLASSIQUE", "PULSONIC").
+    station_kind: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

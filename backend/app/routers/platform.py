@@ -83,6 +83,7 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
                 staff = None
         return staff
 
+    is_public = True
     if parts[0] in ("avatars", "partners", "external_documents"):
         # Pas de notion de brouillon/publié pour ces 3 : avatar public dès l'envoi, logo de partenaire
         # public dès l'envoi, document externe public dès l'ingestion (publication automatique du
@@ -97,11 +98,13 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
         staff = _staff_from_token_or_user()
         if report.created_by_id != (staff.id if staff else None) and not has_permission(staff, "content:manage"):
             raise not_found
+        is_public = False  # jamais public, voir docstring
     else:
         row = db.get(Alert if parts[0] == "alerts" else Bulletin, parts[1])
         if row is None:
             raise not_found
-        if row.status != ContentStatus.published:
+        is_public = row.status == ContentStatus.published
+        if not is_public:
             staff = _staff_from_token_or_user()
             if not has_permission(staff, "content:manage"):
                 raise not_found
@@ -111,7 +114,13 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
         raise not_found from None
     if not file.is_file():
         raise not_found
-    return FileResponse(file)
+    # Pas "immutable" : un média (avatar, logo de partenaire, audio/vidéo d'un bulletin via
+    # POST /bulletins/{id}/regenerate-media) peut être réécrit à la même URL. max-age borne le
+    # risque de version périmée ; au-delà, le client revalide via ETag/Last-Modified (déjà posés
+    # par FileResponse), ce qui reste rapide. "private" évite qu'un fichier non public (brouillon,
+    # signalement) soit réutilisable par un autre utilisateur via un cache partagé (proxy/CDN).
+    cache = "public, max-age=86400" if is_public else "private, max-age=3600"
+    return FileResponse(file, headers={"Cache-Control": cache})
 
 
 # ============================================================== événements d'usage

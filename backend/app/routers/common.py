@@ -69,7 +69,11 @@ def parse_fr_date(text: str | None) -> datetime | None:
 
     if not text:
         return None
-    m = re.search(r"(\d{1,2})\s+([A-Za-zéûôàè]+)\s+(\d{4})(?:\s*[àa]\s*(\d{1,2}))?", text)
+    # [^\W\d_] (plutôt qu'une liste de lettres accentuées) pour couvrir aussi les mois en
+    # MAJUSCULES ("16 AOÛT 2026") : une classe de caractères explicite ne listait que les
+    # minuscules accentuées, ratant par ex. le "Û" de "AOÛT" (bug trouvé sur des bulletins
+    # hebdomadaires scrapés, dont le date_text est entièrement en capitales).
+    m = re.search(r"(\d{1,2})\s+([^\W\d_]+)\s+(\d{4})(?:\s*[àa]\s*(\d{1,2}))?", text)
     if not m or m.group(2).lower() not in _MONTHS:
         return None
     try:

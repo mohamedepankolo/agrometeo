@@ -73,7 +73,8 @@ def test_partner_zones_assignment(client, staff, db):
 def test_bulletin_types_endpoint_lists_manual_types(client):
     types_ = {t["slug"] for t in client.get("/bulletins/types").json()}
     assert types_ == {"bulletin-quotidien", "bulletin-hebdomadaire",
-                      "bulletin-agrometeologique-decadaire", "bulletin-mensuel"}
+                      "bulletin-agrometeologique-decadaire", "bulletin-mensuel",
+                      "bulletin-de-previsions-saisonnieres"}
 
 
 def test_bulletin_wrong_type_for_content_is_rejected(client, staff):

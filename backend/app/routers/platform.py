@@ -120,7 +120,9 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
     # par FileResponse), ce qui reste rapide. "private" évite qu'un fichier non public (brouillon,
     # signalement) soit réutilisable par un autre utilisateur via un cache partagé (proxy/CDN).
     cache = "public, max-age=86400" if is_public else "private, max-age=3600"
-    return FileResponse(file, headers={"Cache-Control": cache})
+    # "inline" : affichage direct dans le navigateur (ex. PDF dans un <iframe> du back-office) au lieu
+    # du téléchargement par défaut que certains navigateurs appliquent sans cet en-tête explicite.
+    return FileResponse(file, headers={"Cache-Control": cache, "Content-Disposition": "inline"})
 
 
 # ============================================================== événements d'usage

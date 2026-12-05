@@ -260,6 +260,7 @@ class BulletinList(BaseModel):
 class BulletinUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     partner_id: str | None = Field(default=None, description="Changer le partenaire associé (null = Général)")
+    bulletin_type: str | None = Field(default=None, description="Changer le type (voir GET /bulletins/types)")
 
 
 class BulletinTypeOut(BaseModel):

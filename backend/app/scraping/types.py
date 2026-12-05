@@ -51,7 +51,8 @@ _register("bulletin-agrometeo-pour-les-medias", "Agrométéo médias", True, "ag
 # NB : "mensuel" ici = bulletin-mensuel (Météo), pas bulletin-agrometeorologique-mensuel (Agrométéo)
 # -- à confirmer avec l'ANAM si l'autre était visé, simple à changer (une seule ligne).
 MANUAL_TYPES = ("bulletin-quotidien", "bulletin-hebdomadaire",
-                "bulletin-agrometeologique-decadaire", "bulletin-mensuel")
+                "bulletin-agrometeologique-decadaire", "bulletin-mensuel",
+                "bulletin-de-previsions-saisonnieres")
 
 DEFAULT_TYPE = "bulletin-quotidien"
 DECADAIRE_TYPE = "bulletin-agrometeologique-decadaire"  # seul type qui garde le pipeline riche existant

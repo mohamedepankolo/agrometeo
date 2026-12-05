@@ -128,7 +128,11 @@ def import_bulletin(background: BackgroundTasks, file: UploadFile = File(descrip
 def update_bulletin(bulletin_id: str, body: BulletinUpdate, _: User = Depends(require_permission("content:manage")),
                     db: Session = Depends(get_db)):
     b = get_or_404(db, Bulletin, bulletin_id, "Bulletin")
-    for field, value in body.model_dump(exclude_unset=True).items():
+    fields = body.model_dump(exclude_unset=True)
+    if fields.get("bulletin_type") is not None and fields["bulletin_type"] not in bulletin_types.MANUAL_TYPES:
+        raise HTTPException(422, f"Type de bulletin inconnu ou pas encore pris en charge ici : "
+                                 f"{fields['bulletin_type']!r} (voir GET /bulletins/types).")
+    for field, value in fields.items():
         setattr(b, field, value)
     db.commit()
     return bulletin_out(db, b)

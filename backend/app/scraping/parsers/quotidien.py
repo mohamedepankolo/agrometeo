@@ -1,7 +1,16 @@
 """Type "bulletin-quotidien" (meteoburkina.bf/produits/bulletin-quotidien/). Format vérifié sur
 l'échantillon du 23 novembre 2026 : une section "Le temps des dernières 24 heures" (observé) suivie
 de "Prévisions valables jusqu'à ... heures" (prévision), pas de section conseils, se termine par le
-bloc de coordonnées de l'ANAM. À reconfirmer sur d'autres dates avant de le considérer définitif."""
+bloc de coordonnées de l'ANAM. À reconfirmer sur d'autres dates avant de le considérer définitif.
+
+Ne pas élargir _OBSERVED_HEADING pour accepter la formulation RECLIM ("Le temps observé au cours des
+dernières 24 heures") : ce intitulé est aussi celui du format RECLIM "Bulletin Spécifique" (même
+échantillon que DECADAIRE_PDF dans les tests), qui lui a en plus une section 3 "Avis et conseils" --
+les deux formats partagent ce libellé de section, donc le distinguer dessus casserait le garde-fou
+qui rejette un PDF décadaire envoyé comme quotidien (voir test_bulletin_wrong_type_for_content_is_rejected).
+Un bulletin "Bulletin Spécifique RECLIM" (réf. ANAM/PAM/PR_12/BN_01) doit être chargé avec
+`bulletin_type=bulletin-agrometeologique-decadaire` (pipeline riche, module1/bulletin_parser.py, déjà
+conçu pour ce format), pas `bulletin-quotidien`."""
 
 from __future__ import annotations
 

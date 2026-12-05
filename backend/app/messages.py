@@ -46,6 +46,47 @@ def _media_urls(row, lang: str) -> dict:
     return {"audio": storage.media_url(f.get("audio")), "video": storage.media_url(f.get("video"))}
 
 
+def _media_links(urls: dict) -> list[tuple[str, str]]:
+    """[(libellé, URL)] pour les médias présents, dans un ordre d'affichage stable."""
+    links = []
+    if urls.get("video"):
+        links.append(("Voir la vidéo", urls["video"]))
+    if urls.get("audio"):
+        links.append(("Écouter l'audio", urls["audio"]))
+    return links
+
+
+def _plain_email(heading: str, body: str, links: list[tuple[str, str]], citation: str) -> str:
+    """Corps texte brut (repli pour les clients mail qui n'affichent pas le HTML)."""
+    lines = "\n".join(f"{label} : {url}" for label, url in links)
+    return f"{heading}\n\n{body}" + (f"\n\n{lines}" if lines else "") + f"\n\n{citation}"
+
+
+def _html_email(heading: str, body: str, links: list[tuple[str, str]], citation: str) -> str:
+    """Email HTML : même contenu que `_plain_email`, mis en forme (voir `SmtpEmailSender`, qui
+    envoie les deux versions -- texte brut en repli, HTML pour les clients qui l'affichent)."""
+    paragraphs = "".join(
+        f'<p style="margin:0 0 12px;line-height:1.5;">{p.strip()}</p>' for p in body.split("\n") if p.strip()
+    )
+    buttons = "".join(
+        f'<a href="{url}" style="display:inline-block;margin:4px 8px 4px 0;padding:10px 18px;'
+        f'background:#0D3B8C;color:#ffffff;text-decoration:none;border-radius:6px;font-size:14px;">{label}</a>'
+        for label, url in links
+    )
+    return f"""\
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;color:#1a1a1a;">
+  <div style="background:#0D3B8C;color:#ffffff;padding:16px 20px;border-radius:8px 8px 0 0;">
+    <div style="font-size:11px;letter-spacing:.5px;opacity:.85;">ANAM &middot; AGENCE NATIONALE DE LA M&Eacute;T&Eacute;OROLOGIE</div>
+    <h1 style="margin:6px 0 0;font-size:19px;">{heading}</h1>
+  </div>
+  <div style="border:1px solid #e0e0e0;border-top:none;padding:20px;border-radius:0 0 8px 8px;">
+    {paragraphs}
+    {f'<div style="margin-top:8px;">{buttons}</div>' if buttons else ""}
+    <p style="margin-top:20px;padding-top:12px;border-top:1px solid #eee;font-size:12px;color:#777;">{citation}</p>
+  </div>
+</div>"""
+
+
 # ------------------------------------------------------------------ push / SMS / e-mail
 def render(db: Session, content_type: str, content, lang: str, channel: str) -> tuple[str, str, dict]:
     """(titre, corps, données) du message pour un canal et une langue."""
@@ -58,9 +99,9 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
         advice = _prevention_text(db, content, lang)
         if channel == "email":
             body = (content.texts or {}).get(lang) or content.raw_text
-            urls = _media_urls(content, lang)
-            links = "\n".join(u for u in (urls["video"], urls["audio"]) if u)
-            return title, f"{title}\n\n{body}" + (f"\n\n{links}" if links else "") + f"\n\n{citation}", data
+            links = _media_links(_media_urls(content, lang))
+            data["html"] = _html_email(title, body, links, citation)
+            return title, _plain_email(title, body, links, citation), data
         summary = _first_sentence((content.parsed or {}).get("situation") or content.raw_text, 150)
         body = f"{summary} {advice or ''}".strip()
         if channel == "sms":
@@ -72,10 +113,11 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
         when = content.date_text or ""
         title = {"fr": "Bulletin agrométéorologique", "en": "Agrometeorological bulletin"}.get(lang, "Bulletin agrométéorologique")
         if channel == "email":
+            heading = f"{title} - {when}"
             body = (content.texts or {}).get(lang) or (content.texts or {}).get("fr") or ""
-            urls = _media_urls(content, lang)
-            links = "\n".join(u for u in (urls["video"], urls["audio"]) if u)
-            return f"{title} - {when}", f"{title} - {when}\n\n{body}" + (f"\n\n{links}" if links else "") + f"\n\n{citation}", data
+            links = _media_links(_media_urls(content, lang))
+            data["html"] = _html_email(heading, body, links, citation)
+            return heading, _plain_email(heading, body, links, citation), data
         text = {"fr": f"Le bulletin du {when} est disponible.", "en": f"The bulletin of {when} is available."}
         return title, text.get(lang, text["fr"]), data
 
@@ -83,7 +125,8 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
     title = getattr(content, f"title_{lang}", None) or content.title_fr
     body = getattr(content, f"body_{lang}", None) or content.body_fr
     if channel == "email":
-        return title, f"{title}\n\n{body}\n\n{citation}", data
+        data["html"] = _html_email(title, body, [], citation)
+        return title, _plain_email(title, body, [], citation), data
     return title, _clip(body, 240), data
 
 

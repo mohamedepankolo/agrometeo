@@ -55,7 +55,10 @@ class SmtpEmailSender:
         msg["Subject"] = title or "ANAM"
         msg["From"] = s.smtp_from
         msg["To"] = to
-        msg.set_content(message)
+        msg.set_content(message)  # repli texte brut (clients qui n'affichent pas le HTML)
+        html = (data or {}).get("html")
+        if html:
+            msg.add_alternative(html, subtype="html")
         with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=15) as smtp:
             if s.smtp_starttls:
                 smtp.starttls()

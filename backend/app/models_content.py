@@ -145,23 +145,40 @@ class ReportStatus(str, enum.Enum):
     rejete = "rejete"
 
 
+class ReportEventType(str, enum.Enum):
+    """Mêmes 4 valeurs que l'app mobile (`ReportType`, lib/models/report.dart) -- un signalement
+    choisit parmi un type fixe, pas une `AlertType` gérée en base comme pour les alertes."""
+    flood = "flood"
+    wind = "wind"
+    heavyRain = "heavyRain"
+    other = "other"
+
+
+class ReportSeverity(str, enum.Enum):
+    low = "low"
+    moderate = "moderate"
+    severe = "severe"
+
+
 class Report(Base):
     """Signalement : un utilisateur CONNECTÉ décrit un événement vu sur le terrain (≠ `Alert`, message
     officiel émis par Météo Burkina). Jamais public : visible seulement par son auteur et par le
-    personnel (`content:manage`) -- voir l'accès média dédié dans `routers/platform.py`."""
+    personnel (`content:manage`) -- voir l'accès média dédié dans `routers/platform.py`.
+    Champs alignés sur ce qu'envoie l'app mobile (voir lib/services/report_service.dart) : un type et
+    une sévérité fixes (pas de table `alert_types`), une commune en texte libre (déjà contrainte côté
+    app par le sélecteur de commune), jusqu'à 3 photos et un message vocal facultatifs."""
 
     __tablename__ = "reports"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    event_type_id: Mapped[str | None] = mapped_column(ForeignKey("alert_types.id"), index=True)
-    event_label: Mapped[str | None] = mapped_column(String(80))  # si event_type_id absent ("Autre")
+    type: Mapped[ReportEventType] = mapped_column(_enum(ReportEventType), index=True)
+    severity: Mapped[ReportSeverity] = mapped_column(_enum(ReportSeverity))
+    commune: Mapped[str] = mapped_column(String(100))
     description: Mapped[str] = mapped_column(Text)
-    zone_id: Mapped[str | None] = mapped_column(ForeignKey("zones.id"), index=True)
-    location_text: Mapped[str | None] = mapped_column(String(150))
     latitude: Mapped[float | None] = mapped_column(Float)
     longitude: Mapped[float | None] = mapped_column(Float)
-    observed_at: Mapped[datetime] = mapped_column(DateTime)
-    photo_path: Mapped[str | None] = mapped_column(String(255))
+    photos: Mapped[list[str] | None] = mapped_column(JSON)  # jusqu'à 3 chemins relatifs (storage.rel)
+    voice_note_path: Mapped[str | None] = mapped_column(String(255))
     status: Mapped[ReportStatus] = mapped_column(_enum(ReportStatus), default=ReportStatus.nouveau, index=True)
     review_note: Mapped[str | None] = mapped_column(String(300))
     alert_id: Mapped[str | None] = mapped_column(ForeignKey("alerts.id", ondelete="SET NULL"))

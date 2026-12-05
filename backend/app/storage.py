@@ -15,6 +15,18 @@ _MAGIC = {
 }
 _EXT = {b"\xff\xd8\xff": ".jpg", b"\x89PNG\r\n\x1a\n": ".png", b"%PDF": ".pdf"}
 
+# Message vocal d'un signalement : contrairement à PDF/image, la signature n'est pas forcément au
+# tout début du fichier (ex. m4a/MP4 : "ftyp" à l'octet 4) -- (décalage, signature, extension).
+_AUDIO_SIGS: list[tuple[int, bytes, str]] = [
+    (0, b"ID3", ".mp3"),
+    (0, b"\xff\xfb", ".mp3"),
+    (0, b"\xff\xf3", ".mp3"),
+    (0, b"\xff\xf2", ".mp3"),
+    (0, b"\xff\xf1", ".aac"),
+    (0, b"\xff\xf9", ".aac"),
+    (4, b"ftyp", ".m4a"),
+]
+
 
 def root() -> Path:
     p = Path(get_settings().storage_dir).resolve()
@@ -57,13 +69,20 @@ def save_upload(upload: UploadFile, dest_dir: Path, basename: str, expected: str
     if len(data) > limit:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                             f"Fichier trop volumineux (max {max_mb or get_settings().max_upload_mb} Mo).")
-    magic = next((m for m in _MAGIC[expected] if data.startswith(m)), None)
-    if magic is None:
-        label = "PDF" if expected == "pdf" else "JPEG ou PNG"
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Le fichier doit être un {label} valide.")
-    if strip_exif and expected == "image":
-        data = _reencode_without_exif(data) or data
-    dest = dest_dir / f"{basename}{_EXT[magic]}"
+    if expected == "audio":
+        ext = next((e for off, sig, e in _AUDIO_SIGS if data[off:off + len(sig)] == sig), None)
+        if ext is None:
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                                "Le fichier doit être un M4A, AAC ou MP3 valide.")
+    else:
+        magic = next((m for m in _MAGIC[expected] if data.startswith(m)), None)
+        if magic is None:
+            label = "PDF" if expected == "pdf" else "JPEG ou PNG"
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Le fichier doit être un {label} valide.")
+        ext = _EXT[magic]
+        if strip_exif and expected == "image":
+            data = _reencode_without_exif(data) or data
+    dest = dest_dir / f"{basename}{ext}"
     for old in dest_dir.glob(f"{basename}.*"):
         old.unlink(missing_ok=True)
     dest.write_bytes(data)

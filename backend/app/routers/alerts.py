@@ -133,11 +133,11 @@ def create_alert(body: AlertCreate, user: User = Depends(require_permission("con
     _set_zones(db, alert.id, body.zone_ids)
     if report:
         report.alert_id = alert.id
-        if report.photo_path:
+        if report.photos:
             # Copie physique dans le dossier de l'alerte (pas juste le chemin) : la photo d'un
             # signalement reste privée indéfiniment (voir routers/platform.py), alors qu'une image
             # d'alerte devient publique à la publication -- il en faut deux fichiers distincts.
-            src = storage.absolute(report.photo_path)
+            src = storage.absolute(report.photos[0])
             dest = storage.content_dir("alerts", alert.id) / f"image{src.suffix}"
             dest.write_bytes(src.read_bytes())
             alert.image_path = storage.rel(dest)

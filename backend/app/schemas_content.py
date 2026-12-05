@@ -6,7 +6,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .models import Role
-from .models_content import AdvisoryKind, AlertLevel, ContentStatus, MediaStatus, ReportStatus, ZoneKind
+from .models_content import (AdvisoryKind, AlertLevel, ContentStatus, MediaStatus, ReportEventType,
+                             ReportSeverity, ReportStatus, ZoneKind)
 
 Lang = Literal["fr", "en", "mos"]
 
@@ -193,17 +194,6 @@ class AlertList(BaseModel):
 
 
 # ------------------------------------------------------------------ signalements (≠ alertes)
-class ReportCreate(BaseModel):
-    event_type_id: str | None = None
-    event_label: str | None = Field(default=None, max_length=80)
-    description: str = Field(min_length=10, max_length=2000)
-    zone_id: str | None = None
-    location_text: str | None = Field(default=None, max_length=150)
-    latitude: float | None = Field(default=None, ge=-90, le=90)
-    longitude: float | None = Field(default=None, ge=-180, le=180)
-    observed_at: datetime
-
-
 class ReportReview(BaseModel):
     status: Literal["en_cours", "valide", "rejete"]
     review_note: str | None = Field(default=None, max_length=300)
@@ -212,15 +202,14 @@ class ReportReview(BaseModel):
 
 class ReportOut(BaseModel):
     id: str
-    event_type: AlertTypeOut | None
-    event_label: str | None
-    description: str
-    zone: ZoneOut | None
-    location_text: str | None
+    type: ReportEventType
+    severity: ReportSeverity
+    commune: str
     latitude: float | None
     longitude: float | None
-    observed_at: datetime
-    photo_url: str | None
+    description: str
+    photo_urls: list[str]
+    voice_note_url: str | None
     status: ReportStatus
     review_note: str | None
     alert_id: str | None

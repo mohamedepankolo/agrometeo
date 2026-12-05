@@ -56,18 +56,83 @@ def _media_links(urls: dict) -> list[tuple[str, str]]:
     return links
 
 
-def _plain_email(heading: str, body: str, links: list[tuple[str, str]], citation: str) -> str:
+def _section(heading: str | None, text: str | list[str] | None) -> dict | None:
+    """Une section du corps d'e-mail : paragraphe(s) ou liste à puces, avec un sous-titre
+    optionnel. `text` est soit un paragraphe (str), soit une liste de puces (list[str]).
+    None si vide (la section n'est alors pas affichée)."""
+    if not text:
+        return None
+    if isinstance(text, list):
+        return {"heading": heading, "paragraphs": [], "bullets": [t for t in text if t]}
+    return {"heading": heading, "paragraphs": [text], "bullets": []}
+
+
+def _bulletin_sections(content, lang: str) -> list[dict]:
+    """Casse la narration en sections lisibles (Temps observé / Prévisions / Avis et conseils)
+    à partir des champs structurés du parseur -- sinon (traduction EN/mos, ou type de bulletin
+    sans ces champs) le texte entier narré en une seule section, comme avant. `parsed` n'existe
+    qu'en français (extrait du PDF), donc uniquement utilisé quand lang == "fr"."""
+    p = content.parsed or {}
+    if lang != "fr" or not (p.get("observed") or p.get("forecast")):
+        text = (content.texts or {}).get(lang) or (content.texts or {}).get("fr") or ""
+        return [s for s in [_section(None, text)] if s]
+    sections = [s for s in [_section("Temps observé", p.get("observed")), _section("Prévisions", p.get("forecast"))] if s]
+    if p.get("advice"):
+        sections.append({
+            "heading": "Avis et conseils agrométéorologiques",
+            "paragraphs": [p["advice_intro"]] if p.get("advice_intro") else [],
+            "bullets": [a for a in p["advice"] if a],
+        })
+    return sections
+
+
+def _alert_sections(content, lang: str) -> list[dict]:
+    """Même principe que `_bulletin_sections`, à partir des champs structurés d'une alerte
+    (situation/évolution/risques/conseils -- voir `_alert_text_fr`). `parsed` n'existe qu'en
+    français (extrait du texte source), donc uniquement utilisé quand lang == "fr"."""
+    p = content.parsed or {}
+    if lang != "fr" or not (p.get("situation") or p.get("evolution") or p.get("risques") or p.get("conseils")):
+        text = (content.texts or {}).get(lang) or content.raw_text or ""
+        return [s for s in [_section(None, text)] if s]
+    sections = [s for s in [_section("Situation actuelle", p.get("situation")), _section("Évolution attendue", p.get("evolution"))] if s]
+    if p.get("risques"):
+        sections.append({"heading": "Risques attendus", "paragraphs": [], "bullets": [r for r in p["risques"] if r]})
+    if p.get("conseils"):
+        sections.append({
+            "heading": "Conseils de prudence",
+            "paragraphs": [p["conseils_intro"]] if p.get("conseils_intro") else [],
+            "bullets": [c for c in p["conseils"] if c],
+        })
+    return sections
+
+
+def _plain_email(heading: str, sections: list[dict], links: list[tuple[str, str]], citation: str) -> str:
     """Corps texte brut (repli pour les clients mail qui n'affichent pas le HTML)."""
+    parts = []
+    for sec in sections:
+        chunk = ([sec["heading"].upper()] if sec["heading"] else [])
+        chunk += [p.strip() for p in sec["paragraphs"] if p]
+        chunk += [f"- {b.rstrip(' ;.').strip()}" for b in sec["bullets"]]
+        if chunk:
+            parts.append("\n".join(chunk))
+    body = "\n\n".join(parts)
     lines = "\n".join(f"{label} : {url}" for label, url in links)
     return f"{heading}\n\n{body}" + (f"\n\n{lines}" if lines else "") + f"\n\n{citation}"
 
 
-def _html_email(heading: str, body: str, links: list[tuple[str, str]], citation: str) -> str:
-    """Email HTML : même contenu que `_plain_email`, mis en forme (voir `SmtpEmailSender`, qui
-    envoie les deux versions -- texte brut en repli, HTML pour les clients qui l'affichent)."""
-    paragraphs = "".join(
-        f'<p style="margin:0 0 12px;line-height:1.5;">{p.strip()}</p>' for p in body.split("\n") if p.strip()
-    )
+def _html_email(heading: str, sections: list[dict], links: list[tuple[str, str]], citation: str) -> str:
+    """Email HTML : même contenu que `_plain_email`, mis en forme en sections (voir
+    `SmtpEmailSender`, qui envoie les deux versions -- texte brut en repli, HTML pour les
+    clients qui l'affichent)."""
+    blocks = []
+    for sec in sections:
+        if sec["heading"]:
+            blocks.append(f'<h2 style="margin:18px 0 6px;font-size:15px;color:#0D3B8C;">{sec["heading"]}</h2>')
+        blocks += [f'<p style="margin:0 0 12px;line-height:1.5;">{p.strip()}</p>' for p in sec["paragraphs"] if p]
+        if sec["bullets"]:
+            items = "".join(f'<li style="margin-bottom:6px;line-height:1.4;">{b.rstrip(" ;.").strip()}</li>' for b in sec["bullets"])
+            blocks.append(f'<ul style="margin:0 0 12px;padding-left:20px;">{items}</ul>')
+    body_html = "".join(blocks)
     buttons = "".join(
         f'<a href="{url}" style="display:inline-block;margin:4px 8px 4px 0;padding:10px 18px;'
         f'background:#0D3B8C;color:#ffffff;text-decoration:none;border-radius:6px;font-size:14px;">{label}</a>'
@@ -80,7 +145,7 @@ def _html_email(heading: str, body: str, links: list[tuple[str, str]], citation:
     <h1 style="margin:6px 0 0;font-size:19px;">{heading}</h1>
   </div>
   <div style="border:1px solid #e0e0e0;border-top:none;padding:20px;border-radius:0 0 8px 8px;">
-    {paragraphs}
+    {body_html}
     {f'<div style="margin-top:8px;">{buttons}</div>' if buttons else ""}
     <p style="margin-top:20px;padding-top:12px;border-top:1px solid #eee;font-size:12px;color:#777;">{citation}</p>
   </div>
@@ -98,10 +163,10 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
         title = f"ALERTE {content.level.value.upper()} - {_label(t, lang)}"
         advice = _prevention_text(db, content, lang)
         if channel == "email":
-            body = (content.texts or {}).get(lang) or content.raw_text
+            sections = _alert_sections(content, lang)
             links = _media_links(_media_urls(content, lang))
-            data["html"] = _html_email(title, body, links, citation)
-            return title, _plain_email(title, body, links, citation), data
+            data["html"] = _html_email(title, sections, links, citation)
+            return title, _plain_email(title, sections, links, citation), data
         summary = _first_sentence((content.parsed or {}).get("situation") or content.raw_text, 150)
         body = f"{summary} {advice or ''}".strip()
         if channel == "sms":
@@ -114,10 +179,10 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
         title = {"fr": "Bulletin agrométéorologique", "en": "Agrometeorological bulletin"}.get(lang, "Bulletin agrométéorologique")
         if channel == "email":
             heading = f"{title} - {when}"
-            body = (content.texts or {}).get(lang) or (content.texts or {}).get("fr") or ""
+            sections = _bulletin_sections(content, lang)
             links = _media_links(_media_urls(content, lang))
-            data["html"] = _html_email(heading, body, links, citation)
-            return heading, _plain_email(heading, body, links, citation), data
+            data["html"] = _html_email(heading, sections, links, citation)
+            return heading, _plain_email(heading, sections, links, citation), data
         text = {"fr": f"Le bulletin du {when} est disponible.", "en": f"The bulletin of {when} is available."}
         return title, text.get(lang, text["fr"]), data
 
@@ -125,8 +190,9 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
     title = getattr(content, f"title_{lang}", None) or content.title_fr
     body = getattr(content, f"body_{lang}", None) or content.body_fr
     if channel == "email":
-        data["html"] = _html_email(title, body, [], citation)
-        return title, _plain_email(title, body, [], citation), data
+        sections = [s for s in [_section(None, body)] if s]
+        data["html"] = _html_email(title, sections, [], citation)
+        return title, _plain_email(title, sections, [], citation), data
     return title, _clip(body, 240), data
 
 

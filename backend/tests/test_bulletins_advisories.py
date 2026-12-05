@@ -44,7 +44,10 @@ def test_bulletin_publish_broadcast_and_visibility(client, staff, make_user):
     assert client.get(f"/bulletins/{bid}").json()["pdf_url"]
 
     emails = [m for m in notifications.OUTBOX if m["channel"] == "email"]
-    assert len(emails) == 1 and "17 Septembre 2026" in emails[0]["title"] and "Texte français lu." in emails[0]["message"]
+    # Le corps de l'e-mail vient désormais des champs structurés du parseur (sections Temps
+    # observé / Prévisions / Avis), pas du champ `texts` (narration TTS, mockée en test) --
+    # voir messages._bulletin_sections.
+    assert len(emails) == 1 and "17 Septembre 2026" in emails[0]["title"] and "Au cours des dernières 24 heures" in emails[0]["message"]
     assert not [m for m in notifications.OUTBOX if m["channel"] == "sms"]  # pas de SMS pour les bulletins
 
     assert client.post(f"/bulletins/{bid}/publish", headers=staff()).status_code == 409

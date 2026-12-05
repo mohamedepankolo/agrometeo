@@ -240,7 +240,10 @@ def test_alert_without_zone_reaches_everyone_and_language_is_respected(client, s
     media_jobs.wait_idle()
     client.post(f"/alerts/{a['id']}/publish", headers=staff())
     by_to = {m["to"]: m["message"] for m in notifications.OUTBOX if m["channel"] == "email"}
-    assert "Texte français lu." in by_to["fr@x.bf"] and "English text read." in by_to[en.email]
+    # Le corps FR vient désormais des champs structurés (situation/évolution/...), pas du champ
+    # `texts` (narration TTS, mockée en test) -- voir messages._alert_sections. Le mooré/anglais
+    # n'a pas ces champs structurés par langue : repli sur `texts[lang]`, donc inchangé.
+    assert "Des formations pluvio-orageuses" in by_to["fr@x.bf"] and "English text read." in by_to[en.email]
     assert "/media/alerts/" in by_to["fr@x.bf"] and "ANAM" in by_to["fr@x.bf"]
 
 

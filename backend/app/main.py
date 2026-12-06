@@ -99,6 +99,17 @@ class ForwardedPrefixMiddleware:
 
 app.add_middleware(ForwardedPrefixMiddleware)
 
+
+def _is_https(request: Request) -> bool:
+    """La requête arrive-t-elle réellement en HTTPS ? Le conteneur lui-même ne sert qu'en HTTP brut
+    (pas de certificat ici) -- la connexion n'est HTTPS que si un reverse proxy devant lui la termine
+    et le signale via `X-Forwarded-Proto` (convention standard, déjà utilisée pour `X-Forwarded-Prefix`
+    ci-dessus). Sert à décider d'envoyer `Strict-Transport-Security`, qui n'a de sens que si HTTPS est
+    vraiment utilisé -- l'envoyer à tort inciterait le navigateur à exiger HTTPS sur un site qui ne le
+    sert pas encore, cassant l'accès."""
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return proto == "https" or request.url.scheme == "https"
+
 _settings = get_settings()
 if _settings.cors_origin_list:
     app.add_middleware(CORSMiddleware, allow_origins=_settings.cors_origin_list, allow_credentials=False,
@@ -121,7 +132,7 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     if not request.url.path.startswith("/media/"):
         response.headers["Cache-Control"] = "no-store"
-    if get_settings().is_prod:
+    if _is_https(request):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 

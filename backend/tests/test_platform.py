@@ -205,6 +205,14 @@ def test_unhandled_exception_returns_clean_json_500(client, monkeypatch):
     assert r.status_code == 500 and r.json() == {"detail": "Erreur interne du serveur."}
 
 
+def test_hsts_depends_on_real_https_not_environment(client):
+    # Pas d'indice HTTPS (appel direct au conteneur, comme en environnement de test) -> pas de HSTS
+    assert "Strict-Transport-Security" not in client.get("/health").headers
+    # Le reverse proxy signale HTTPS via X-Forwarded-Proto -> HSTS, peu importe ENV
+    r = client.get("/health", headers={"X-Forwarded-Proto": "https"})
+    assert r.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
+
+
 def test_unknown_backend_is_refused(monkeypatch):
     monkeypatch.setattr(get_settings(), "sms_backend", "inconnu")
     with pytest.raises(RuntimeError):

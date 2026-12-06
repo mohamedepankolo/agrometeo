@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import time
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
@@ -55,6 +58,28 @@ def media_url(rel_path: str | None) -> str | None:
     if not rel_path:
         return None
     return f"{get_settings().public_base_url.rstrip('/')}/media/{rel_path}"
+
+
+def _media_signature(rel_path: str, expires: int) -> str:
+    secret = get_settings().jwt_secret.encode()
+    return hmac.new(secret, f"{rel_path}:{expires}".encode(), hashlib.sha256).hexdigest()
+
+
+def signed_media_url(rel_path: str | None, ttl_seconds: int = 3600) -> str | None:
+    """Comme `media_url`, mais avec une signature qui expire (`ttl_seconds`, 1h par défaut) -- pour un
+    fichier qui n'est jamais public (ex. photo/vocal d'un signalement) : le lien se suffit à lui-même
+    dans une balise <img>/<audio>, sans en-tête `Authorization` (impossible à poser sur ces balises)."""
+    if not rel_path:
+        return None
+    expires = int(time.time()) + ttl_seconds
+    sig = _media_signature(rel_path, expires)
+    return f"{media_url(rel_path)}?exp={expires}&sig={sig}"
+
+
+def verify_media_signature(rel_path: str, expires: int, sig: str) -> bool:
+    if expires < int(time.time()):
+        return False
+    return hmac.compare_digest(_media_signature(rel_path, expires), sig)
 
 
 def save_upload(upload: UploadFile, dest_dir: Path, basename: str, expected: str, max_mb: int | None = None,

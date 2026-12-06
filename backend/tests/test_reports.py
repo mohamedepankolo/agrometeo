@@ -119,7 +119,7 @@ def test_report_photo_not_accessible_without_auth(client, staff):
     rid = _new_report(client, h).json()["id"]
     photo_url = client.put(f"/reports/{rid}/photo", headers=h,
                            files={"file": ("p.jpg", PHOTO, "image/jpeg")}).json()["photo_urls"][0]
-    path = photo_url.split("/media/", 1)[1]
+    path = photo_url.split("/media/", 1)[1].split("?", 1)[0]  # sans le lien signé
     assert client.get(f"/media/{path}").status_code == 404
 
 
@@ -131,11 +131,27 @@ def test_report_photo_accessible_by_author_and_staff_only(client, make_user, ses
     rid = _new_report(client, author_h).json()["id"]
     photo_url = client.put(f"/reports/{rid}/photo", headers=author_h,
                            files={"file": ("p.jpg", PHOTO, "image/jpeg")}).json()["photo_urls"][0]
-    path = photo_url.split("/media/", 1)[1]
+    path = photo_url.split("/media/", 1)[1].split("?", 1)[0]  # sans le lien signé
 
     assert client.get(f"/media/{path}", headers=author_h).status_code == 200
     assert client.get(f"/media/{path}", headers=staff()).status_code == 200
     assert client.get(f"/media/{path}", headers=other_h).status_code == 404
+
+
+def test_report_photo_signed_url_works_without_auth_until_tampered(client, staff):
+    h = staff(Role.observateur)
+    rid = _new_report(client, h).json()["id"]
+    photo_url = client.put(f"/reports/{rid}/photo", headers=h,
+                           files={"file": ("p.jpg", PHOTO, "image/jpeg")}).json()["photo_urls"][0]
+    media_path = "/media/" + photo_url.split("/media/", 1)[1]
+
+    assert client.get(media_path).status_code == 200  # lien signé : aucune authentification requise
+
+    tampered = media_path.replace("&sig=", "&sig=00")
+    assert client.get(tampered).status_code == 404
+
+    expired = media_path.replace("exp=", "exp=1&was_exp=")  # exp dans le passé -> lien expiré
+    assert client.get(expired).status_code == 404
 
 
 # ------------------------------------------------------------ vérification (review)

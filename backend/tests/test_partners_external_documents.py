@@ -35,6 +35,18 @@ def test_partner_crud(client, staff):
     assert not any(p["id"] == partner["id"] for p in client.get("/partners").json())
 
 
+def test_partner_logo_upload(client, staff):
+    partner = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()
+    assert partner["logo_url"] is None
+
+    photo = (SAMPLES / "alerte1.jpg").read_bytes()
+    r = client.put(f"/partners/{partner['id']}/logo", headers=staff(), files={"logo": ("logo.jpg", photo, "image/jpeg")})
+    assert r.status_code == 200 and r.json()["logo_url"] is not None
+
+    bad = client.put(f"/partners/{partner['id']}/logo", headers=staff(), files={"logo": ("logo.pdf", b"%PDF-fake", "image/jpeg")})
+    assert bad.status_code == 415
+
+
 def test_partner_zones_assignment(client, staff, db):
     kaya = db.scalar(select(Zone).where(Zone.name == "Kaya"))
     ziniare = db.scalar(select(Zone).where(Zone.name == "Ziniaré"))

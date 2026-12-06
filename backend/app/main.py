@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api_docs import annotate_access
@@ -29,6 +31,8 @@ from .routers import (
     reports,
 )
 from .seed import seed_reference_data
+
+log = logging.getLogger("backend.main")
 
 DESCRIPTION = """
 API de la plateforme agrométéorologique de l'ANAM-BF.
@@ -103,7 +107,17 @@ if _settings.cors_origin_list:
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        # Un handler enregistré via `@app.exception_handler(Exception)` serait sans effet ici : Starlette
+        # le redirige vers `ServerErrorMiddleware`, qui est AU-DESSUS de `CORSMiddleware` -- la réponse
+        # n'aurait alors jamais d'en-têtes CORS, et le navigateur verrait une erreur réseau opaque ("pas
+        # de réponse") au lieu d'un vrai 500 lisible (déjà vécu une fois avec un bug CORS réel). En
+        # l'attrapant ici, DANS ce middleware (lui-même sous CORSMiddleware), la réponse de secours
+        # ressort normalement et reçoit bien les en-têtes CORS.
+        log.exception("Erreur interne non gérée : %s %s", request.method, request.url.path)
+        response = JSONResponse(status_code=500, content={"detail": "Erreur interne du serveur."})
     response.headers["X-Content-Type-Options"] = "nosniff"
     if not request.url.path.startswith("/media/"):
         response.headers["Cache-Control"] = "no-store"

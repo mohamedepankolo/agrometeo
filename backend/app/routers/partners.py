@@ -93,6 +93,18 @@ def update_partner(partner_id: str, body: PartnerUpdate, _: User = Depends(requi
     return _out(db, p)
 
 
+@router.put("/{partner_id}/logo", response_model=PartnerOut)
+def update_partner_logo(partner_id: str, logo: UploadFile = File(description="Logo du partenaire (JPEG ou PNG)"),
+                        _: User = Depends(require_permission("content:manage")), db: Session = Depends(get_db)):
+    """Envoie (ou remplace) le logo d'un partenaire existant. Route dédiée, multipart : `PATCH /partners/{id}`
+    reste en JSON (name, description, zone_ids) et ne peut pas porter de fichier."""
+    p = get_or_404(db, Partner, partner_id, "Partenaire")
+    path = storage.save_upload(logo, storage.content_dir("partners", p.id), "logo", "image")
+    p.logo_path = storage.rel(path)
+    db.commit()
+    return _out(db, p)
+
+
 @router.delete("/{partner_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_partner(partner_id: str, _: User = Depends(require_permission("content:manage")), db: Session = Depends(get_db)):
     """Supprime un partenaire ; les bulletins déjà associés repassent à "Général" (partner_id -> null)."""

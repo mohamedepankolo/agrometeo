@@ -101,8 +101,9 @@ def report_out(db: Session, r: Report) -> ReportOut:
         latitude=r.latitude,
         longitude=r.longitude,
         description=r.description,
-        photo_urls=[storage.media_url(p) for p in (r.photos or [])],
-        voice_note_url=storage.media_url(r.voice_note_path),
+        # Jamais publics (voir get_media) : lien signé qui expire, lisible sans en-tête Authorization.
+        photo_urls=[storage.signed_media_url(p) for p in (r.photos or [])],
+        voice_note_url=storage.signed_media_url(r.voice_note_path),
         status=r.status,
         review_note=r.review_note,
         alert_id=r.alert_id,

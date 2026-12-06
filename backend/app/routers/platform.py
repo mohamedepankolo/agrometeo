@@ -63,11 +63,14 @@ def roles_and_permissions():
 # ============================================================== médias
 @router.get("/media/{path:path}", response_class=FileResponse, tags=["Médias"])
 def get_media(path: str, token: str | None = Query(default=None, description="Token d'accès, pour lire un média non publié dans une balise <video>/<audio>"),
+              exp: int | None = Query(default=None, include_in_schema=False),
+              sig: str | None = Query(default=None, include_in_schema=False),
               user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
     """Fichier généré (audio, vidéo, image, PDF). Les médias des contenus **publiés** sont publics ; ceux
     des brouillons ne sont lisibles que par le personnel (en-tête `Authorization`, ou `?token=`). Les
-    photos de **signalement** (`reports`) ne sont jamais publiques, quel que soit leur statut : seuls
-    leur auteur et le personnel peuvent les lire.
+    photos et le message vocal de **signalement** (`reports`) ne sont jamais publics, quel que soit
+    leur statut : accessibles soit via le lien signé et temporaire (1h) fourni dans `photo_urls` /
+    `voice_note_url`, soit (sans ce lien) par leur auteur et le personnel uniquement.
     Les URLs à utiliser sont fournies dans les champs `media` / `image_url` / `pdf_url` des contenus."""
     not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Fichier introuvable.")
     parts = path.split("/")
@@ -95,10 +98,11 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
         report = db.get(Report, parts[1])
         if report is None:
             raise not_found
-        staff = _staff_from_token_or_user()
-        if report.created_by_id != (staff.id if staff else None) and not has_permission(staff, "content:manage"):
-            raise not_found
         is_public = False  # jamais public, voir docstring
+        if not (exp is not None and sig is not None and storage.verify_media_signature(path, exp, sig)):
+            staff = _staff_from_token_or_user()
+            if report.created_by_id != (staff.id if staff else None) and not has_permission(staff, "content:manage"):
+                raise not_found
     else:
         row = db.get(Alert if parts[0] == "alerts" else Bulletin, parts[1])
         if row is None:

@@ -194,6 +194,17 @@ def test_whatsapp_cloud_request(monkeypatch):
     notifications.WhatsAppCloudSender(_client(handler)).send("+22671111111", "Bonjour")
 
 
+def test_unhandled_exception_returns_clean_json_500(client, monkeypatch):
+    from app.routers import platform
+
+    def boom(*a, **k):
+        raise RuntimeError("panne inattendue")
+
+    monkeypatch.setattr(platform, "get_setting", boom)
+    r = client.get("/config")
+    assert r.status_code == 500 and r.json() == {"detail": "Erreur interne du serveur."}
+
+
 def test_unknown_backend_is_refused(monkeypatch):
     monkeypatch.setattr(get_settings(), "sms_backend", "inconnu")
     with pytest.raises(RuntimeError):

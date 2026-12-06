@@ -68,6 +68,8 @@ def test_alert_full_lifecycle(client, staff, make_user, db):
     assert _with_image(client, staff, aid).status_code == 200
     media_jobs.wait_idle()
     ready = client.get(f"/alerts/{aid}", headers=staff()).json()
+    # la photo de l'alerte est publique dès l'envoi, même en brouillon (aperçu back-office sans auth)
+    assert client.get(ready["image_url"]).status_code == 200
     assert ready["media"]["status"] == "ready"
     assert set(ready["media"]["files"]) == {"fr", "en", "mos"}
     assert ready["texts"]["mos"] == "Texte moore lu."

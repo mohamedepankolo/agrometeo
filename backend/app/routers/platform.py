@@ -67,10 +67,12 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
               sig: str | None = Query(default=None, include_in_schema=False),
               user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
     """Fichier généré (audio, vidéo, image, PDF). Les médias des contenus **publiés** sont publics ; ceux
-    des brouillons ne sont lisibles que par le personnel (en-tête `Authorization`, ou `?token=`). Les
-    photos et le message vocal de **signalement** (`reports`) ne sont jamais publics, quel que soit
-    leur statut : accessibles soit via le lien signé et temporaire (1h) fourni dans `photo_urls` /
-    `voice_note_url`, soit (sans ce lien) par leur auteur et le personnel uniquement.
+    des brouillons ne sont lisibles que par le personnel (en-tête `Authorization`, ou `?token=`), à
+    l'exception de la photo d'une alerte (`image_url`) : toujours publique et permanente, même en
+    brouillon, pour un aperçu immédiat au back-office. Les photos et le message vocal de
+    **signalement** (`reports`) ne sont jamais publics, quel que soit leur statut : accessibles soit
+    via le lien signé et temporaire (1h) fourni dans `photo_urls` / `voice_note_url`, soit (sans ce
+    lien) par leur auteur et le personnel uniquement.
     Les URLs à utiliser sont fournies dans les champs `media` / `image_url` / `pdf_url` des contenus."""
     not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Fichier introuvable.")
     parts = path.split("/")
@@ -107,11 +109,19 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
         row = db.get(Alert if parts[0] == "alerts" else Bulletin, parts[1])
         if row is None:
             raise not_found
-        is_public = row.status == ContentStatus.published
-        if not is_public:
-            staff = _staff_from_token_or_user()
-            if not has_permission(staff, "content:manage"):
-                raise not_found
+        if parts[0] == "alerts" and len(parts) >= 3 and parts[2].startswith("image"):
+            # Photo de l'alerte (PUT /alerts/{id}/image) : toujours publique, même en brouillon --
+            # le back-office doit pouvoir l'afficher dans un <img> juste après l'envoi, avant publication,
+            # sans pouvoir y attacher d'en-tête Authorization. Contrairement aux audios/vidéos générés
+            # (sous .../media/, eux restent gardés jusqu'à publication) et aux photos de signalement
+            # (jamais publiques, voir plus haut).
+            is_public = True
+        else:
+            is_public = row.status == ContentStatus.published
+            if not is_public:
+                staff = _staff_from_token_or_user()
+                if not has_permission(staff, "content:manage"):
+                    raise not_found
     try:
         file = storage.absolute(path)
     except ValueError:

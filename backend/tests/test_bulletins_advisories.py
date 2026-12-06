@@ -199,7 +199,7 @@ def test_settings_validation(client, staff):
         return client.put("/backoffice/settings", headers=admin, json={"values": values})
 
     assert put({"inconnu": 1}).status_code == 422
-    assert put({"diffusion.channels": {"alert": ["fax"], "bulletin": [], "advisory": []}}).status_code == 422
+    assert put({"diffusion.channels": {"alert": ["fax"], "bulletin": []}}).status_code == 422
     assert put({"diffusion.channels": {"alert": ["sms"]}}).status_code == 422
     assert put({"diffusion.whatsapp_recipients": ["0022670"]}).status_code == 422
     assert put({"platform.default_language": "de"}).status_code == 422

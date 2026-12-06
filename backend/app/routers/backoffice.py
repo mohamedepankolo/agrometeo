@@ -40,7 +40,7 @@ from .common import get_or_404
 router = APIRouter(prefix="/backoffice", tags=["Back-office"])
 
 _CHANNELS = {"push", "sms", "email", "whatsapp"}
-_CONTENT_TYPES = {"alert", "bulletin", "advisory"}
+_CONTENT_TYPES = {"alert", "bulletin"}  # "advisory" retiré : plus configurable ici, voir seed.py
 
 
 # ============================================================== tableau de bord
@@ -157,13 +157,13 @@ def _validate_setting(key: str, value) -> None:
 
     if key == "diffusion.channels":
         if not isinstance(value, dict) or set(value) != _CONTENT_TYPES:
-            bad("attendu un objet avec les clés alert, bulletin, advisory")
+            bad("attendu un objet avec les clés alert, bulletin")
         for ctype, chans in value.items():
             if not isinstance(chans, list) or not set(chans) <= _CHANNELS:
                 bad(f"{ctype} : canaux autorisés {sorted(_CHANNELS)}")
     elif key == "diffusion.auto_broadcast":
         if not isinstance(value, dict) or set(value) != _CONTENT_TYPES or not all(isinstance(v, bool) for v in value.values()):
-            bad("attendu {alert, bulletin, advisory} avec des booléens")
+            bad("attendu {alert, bulletin} avec des booléens")
     elif key == "diffusion.whatsapp_recipients":
         if not isinstance(value, list) or not all(isinstance(n, str) and re.fullmatch(r"\+\d{8,15}", n) for n in value):
             bad("liste de numéros au format international (+226...)")

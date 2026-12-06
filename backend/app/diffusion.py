@@ -26,6 +26,8 @@ from .seed import get_setting
 log = logging.getLogger("backend.diffusion")
 
 _MODELS = {"alert": Alert, "bulletin": Bulletin, "advisory": Advisory}
+# Avis : canaux fixes, non configurables (voir seed.py -- "advisory" retiré de `diffusion.channels`).
+_ADVISORY_CHANNELS = frozenset({"push", "email"})
 
 
 def target_users(db: Session, content_type: str, content) -> list[User]:
@@ -48,7 +50,10 @@ def create_broadcast(db: Session, content_type: str, content_id: str, user_id: s
 
 def _plan(db: Session, content_type: str, content) -> list[tuple[User | None, str, str]]:
     """Liste des envois à faire : (utilisateur, canal, destinataire)."""
-    enabled = set((get_setting(db, "diffusion.channels") or {}).get(content_type, []))
+    if content_type == "advisory":
+        enabled = set(_ADVISORY_CHANNELS)
+    else:
+        enabled = set((get_setting(db, "diffusion.channels") or {}).get(content_type, []))
     plan: list[tuple[User | None, str, str]] = []
     for user in target_users(db, content_type, content):
         wanted = set(user.notification_channels or []) & enabled

@@ -63,11 +63,9 @@ def test_alert_full_lifecycle(client, staff, make_user, db):
     assert client.get("/alerts").json()["total"] == 0
     assert client.get("/alerts", params={"status": "draft"}).status_code == 403
 
-    # génération impossible sans image, puis réussie
+    # génération impossible sans image ; l'envoi de l'image la lance automatiquement
     assert client.post(f"/alerts/{aid}/media", headers=staff()).status_code == 409
     assert _with_image(client, staff, aid).status_code == 200
-    r = client.post(f"/alerts/{aid}/media", headers=staff())
-    assert r.status_code == 202
     media_jobs.wait_idle()
     ready = client.get(f"/alerts/{aid}", headers=staff()).json()
     assert ready["media"]["status"] == "ready"
@@ -212,12 +210,20 @@ def test_failed_generation_is_reported(client, staff, monkeypatch):
     monkeypatch.setattr(module1_bridge, "generate_alert_media", boom)
     a = _new_alert(client, staff)
     _with_image(client, staff, a["id"])
-    client.post(f"/alerts/{a['id']}/media", headers=staff())
     media_jobs.wait_idle()
     media = client.get(f"/alerts/{a['id']}", headers=staff()).json()["media"]
     assert media["status"] == "failed" and "CITADEL" in media["error"]
     # on peut publier une alerte sans média (diffusion texte) et relancer plus tard
     assert client.post(f"/alerts/{a['id']}/publish", headers=staff(), params={"broadcast": False}).status_code == 200
+
+    # relance manuelle après l'échec (POST /media reste utile pour ça)
+    from conftest import _fake_media
+
+    monkeypatch.setattr(module1_bridge, "generate_alert_media", lambda image, text, out: _fake_media(out, "alerte"))
+    r = client.post(f"/alerts/{a['id']}/media", headers=staff())
+    assert r.status_code == 202
+    media_jobs.wait_idle()
+    assert client.get(f"/alerts/{a['id']}", headers=staff()).json()["media"]["status"] == "ready"
 
 
 # ------------------------------------------------------------ diffusion
@@ -236,7 +242,6 @@ def test_alert_without_zone_reaches_everyone_and_language_is_respected(client, s
     en = make_user(email="en@x.bf", channels=("email",), language=Language.en)
     a = _new_alert(client, staff, ())
     _with_image(client, staff, a["id"])
-    client.post(f"/alerts/{a['id']}/media", headers=staff())
     media_jobs.wait_idle()
     client.post(f"/alerts/{a['id']}/publish", headers=staff())
     by_to = {m["to"]: m["message"] for m in notifications.OUTBOX if m["channel"] == "email"}

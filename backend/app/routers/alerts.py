@@ -146,7 +146,8 @@ def create_alert(body: AlertCreate, user: User = Depends(require_permission("con
 
 
 @router.patch("/{alert_id}", response_model=AlertOut)
-def update_alert(alert_id: str, body: AlertUpdate, _: User = Depends(require_permission("content:manage")),
+def update_alert(alert_id: str, body: AlertUpdate, background: BackgroundTasks,
+                 _: User = Depends(require_permission("content:manage")),
                  db: Session = Depends(get_db)):
     """Brouillon : tous les champs modifiables. Alerte publiée : seuls `level`, `title` et `valid_until`."""
     alert = get_or_404(db, Alert, alert_id, "Alerte")
@@ -163,7 +164,13 @@ def update_alert(alert_id: str, body: AlertUpdate, _: User = Depends(require_per
     if "raw_text" in data:
         alert.raw_text = data["raw_text"].strip()
         alert.parsed = _parse(alert.raw_text)
-        alert.texts, alert.media, alert.media_status = None, None, MediaStatus.none  # médias devenus périmés
+        if alert.image_path:
+            # Texte corrigé après génération : les médias existants ne correspondent plus -- les
+            # régénérer tout de suite (même logique qu'à l'envoi de l'image), pas d'appel manuel.
+            alert.texts, alert.media, alert.media_status = None, None, MediaStatus.processing
+            background.add_task(media_jobs.run_alert_media, alert.id)
+        else:
+            alert.texts, alert.media, alert.media_status = None, None, MediaStatus.none
     if zone_ids is not None:
         _set_zones(db, alert.id, zone_ids)
     db.commit()
@@ -171,24 +178,31 @@ def update_alert(alert_id: str, body: AlertUpdate, _: User = Depends(require_per
 
 
 @router.put("/{alert_id}/image", response_model=AlertOut)
-def upload_image(alert_id: str, file: UploadFile = File(description="Image de l'alerte (JPEG ou PNG)"),
+def upload_image(alert_id: str, background: BackgroundTasks,
+                 file: UploadFile = File(description="Image de l'alerte (JPEG ou PNG)"),
                  _: User = Depends(require_permission("content:manage")), db: Session = Depends(get_db)):
-    """Envoie (ou remplace) l'image de l'alerte : radar, satellite… C'est elle qui illustre les vidéos."""
+    """Envoie (ou remplace) l'image de l'alerte : radar, satellite… C'est elle qui illustre les vidéos.
+    Lance aussitôt en arrière-plan la génération des audios/vidéos (comme pour les bulletins à
+    l'import) -- plus besoin d'appeler `POST /alerts/{id}/media` à la main ; cette route reste
+    disponible pour relancer manuellement après un échec."""
     alert = get_or_404(db, Alert, alert_id, "Alerte")
     if alert.status != ContentStatus.draft:
         raise HTTPException(status.HTTP_409_CONFLICT, "L'image ne peut être changée que sur un brouillon.")
     dest = storage.save_upload(file, storage.content_dir("alerts", alert.id), "image", "image")
     alert.image_path = storage.rel(dest)
-    alert.texts, alert.media, alert.media_status = None, None, MediaStatus.none
+    alert.texts, alert.media, alert.media_status = None, None, MediaStatus.processing
     db.commit()
+    background.add_task(media_jobs.run_alert_media, alert.id)
     return alert_out(db, alert, staff=True)
 
 
 @router.post("/{alert_id}/media", response_model=AlertOut, status_code=status.HTTP_202_ACCEPTED)
 def generate_media(alert_id: str, background: BackgroundTasks, _: User = Depends(require_permission("content:manage")),
                    db: Session = Depends(get_db)):
-    """Lance la génération des 3 audios et 3 vidéos (français, anglais, mooré). Dure 1 à 3 minutes :
-    relire l'alerte (`GET /alerts/{id}`) jusqu'à `media.status` = `ready` (ou `failed`, avec `media.error`)."""
+    """Relance la génération des 3 audios et 3 vidéos (français, anglais, mooré) -- déjà lancée
+    automatiquement par `PUT /alerts/{id}/image` ; cette route sert à réessayer après un échec. Dure
+    1 à 3 minutes : relire l'alerte (`GET /alerts/{id}`) jusqu'à `media.status` = `ready` (ou
+    `failed`, avec `media.error`)."""
     alert = get_or_404(db, Alert, alert_id, "Alerte")
     if not alert.image_path:
         raise HTTPException(status.HTTP_409_CONFLICT, "Ajoutez d'abord l'image de l'alerte.")

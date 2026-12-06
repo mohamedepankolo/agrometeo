@@ -89,7 +89,6 @@ def test_alert_is_delivered_without_english_when_translation_quota_is_exhausted(
                                                       "raw_text": ALERT_TEXT, "zone_ids": [zones["Kaya"]]}).json()
     img = (SAMPLES / "alerte1.jpg").read_bytes()
     client.put(f"/alerts/{a['id']}/image", headers=staff(), files={"file": ("a.jpg", img, "image/jpeg")})
-    client.post(f"/alerts/{a['id']}/media", headers=staff())
     media_jobs.wait_idle()
 
     media = client.get(f"/alerts/{a['id']}", headers=staff()).json()["media"]

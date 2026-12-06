@@ -73,14 +73,15 @@ DEFAULT_SETTINGS: dict = {
     "platform.default_language": "fr",
     "platform.source_citation": "Source : ANAM - Agence Nationale de la Météorologie du Burkina Faso",
     "alert.default_validity_hours": 24,
-    # Canaux utilisés selon le type de contenu (le SMS est réservé aux alertes : il est payant)
+    # Canaux utilisés selon le type de contenu (le SMS est réservé aux alertes : il est payant).
+    # "advisory" (avis et conseils) n'y figure plus -- ce contenu est désormais porté par les
+    # bulletins ; `Advisory` (modèle, routes) reste utilisable, juste plus configurable ici.
     "diffusion.channels": {
         "alert": ["push", "sms", "email", "whatsapp"],
         "bulletin": ["push", "email", "whatsapp"],
-        "advisory": ["push", "email"],
     },
     # Diffusion déclenchée automatiquement à la publication
-    "diffusion.auto_broadcast": {"alert": True, "bulletin": True, "advisory": False},
+    "diffusion.auto_broadcast": {"alert": True, "bulletin": True},
     # Numéros WhatsApp (format international) qui reçoivent les diffusions via l'API WhatsApp Business
     "diffusion.whatsapp_recipients": [],
     "sms.max_length": 320,

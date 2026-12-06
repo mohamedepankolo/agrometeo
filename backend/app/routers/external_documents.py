@@ -87,7 +87,15 @@ def ingest_external_document(
     doc.issued_at = parse_fr_date(parsed.get("date_text")) or parse_fr_date(published_label)
 
     if info.speakable:
-        bulletin_title = f"Bulletin agrométéorologique - {parsed['date_text']}" if parsed.get("date_text") else title
+        # `title` (texte brut scrapé sur la page) peut être un nom de fichier ou une URL selon le
+        # type -- jamais utilisé comme titre affiché : à défaut de `date_text`, on retombe sur le
+        # libellé du type + `published_label` (ex. "N°31", déjà lisible, voir ExternalDocument).
+        if parsed.get("date_text"):
+            bulletin_title = f"Bulletin agrométéorologique - {parsed['date_text']}"
+        elif published_label:
+            bulletin_title = f"{info.label_fr} - {published_label}"
+        else:
+            bulletin_title = info.label_fr
         bulletin = Bulletin(title=bulletin_title, bulletin_type=source_type, partner_id=None,
                             pdf_path=doc.pdf_path, parsed=parsed, date_text=parsed.get("date_text"),
                             issued_at=doc.issued_at, media_status=MediaStatus.processing,

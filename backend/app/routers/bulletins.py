@@ -14,7 +14,7 @@ from ..content_views import bulletin_out
 from ..db import get_db
 from ..models import User, utcnow
 from ..models_content import Bulletin, ContentStatus, MediaStatus, Partner
-from ..rbac import get_optional_user, require_permission
+from ..rbac import get_optional_user, has_permission, require_permission
 from ..scraping import types as bulletin_types
 from ..scraping.errors import BulletinFormatError
 from ..schemas_content import BroadcastOut, BulletinList, BulletinOut, BulletinTypeOut, BulletinUpdate, ShareKit
@@ -53,17 +53,18 @@ def list_bulletins(
         stmt = stmt.where(Bulletin.issued_at >= start, Bulletin.issued_at < end)
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = db.scalars(stmt.order_by(func.coalesce(Bulletin.issued_at, Bulletin.created_at).desc()).limit(limit).offset(offset)).all()
-    return BulletinList(total=total, items=[bulletin_out(db, b) for b in rows])
+    staff = has_permission(user, "content:manage")
+    return BulletinList(total=total, items=[bulletin_out(db, b, staff) for b in rows])
 
 
 @router.get("/latest", response_model=BulletinOut)
-def latest_bulletin(db: Session = Depends(get_db)):
+def latest_bulletin(user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
     """Dernier bulletin publié (écran d'accueil de l'application)."""
     b = db.scalar(select(Bulletin).where(Bulletin.status == ContentStatus.published)
                   .order_by(func.coalesce(Bulletin.issued_at, Bulletin.created_at).desc()).limit(1))
     if b is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Aucun bulletin publié.")
-    return bulletin_out(db, b)
+    return bulletin_out(db, b, has_permission(user, "content:manage"))
 
 
 @router.get("/{bulletin_id}", response_model=BulletinOut)
@@ -71,7 +72,7 @@ def get_bulletin(bulletin_id: str, user: User | None = Depends(get_optional_user
     """Détail d'un bulletin : sections du texte, texte lu par langue, PDF, liens des audios et vidéos."""
     b = get_or_404(db, Bulletin, bulletin_id, "Bulletin")
     require_visible(user, b.status)
-    return bulletin_out(db, b)
+    return bulletin_out(db, b, has_permission(user, "content:manage"))
 
 
 @router.post("", response_model=BulletinOut, status_code=status.HTTP_201_CREATED)
@@ -121,7 +122,7 @@ def import_bulletin(background: BackgroundTasks, file: UploadFile = File(descrip
     bulletin.media_status = MediaStatus.processing
     db.commit()
     background.add_task(media_jobs.run_bulletin_media, bulletin.id)
-    return bulletin_out(db, bulletin)
+    return bulletin_out(db, bulletin, staff=True)
 
 
 @router.patch("/{bulletin_id}", response_model=BulletinOut)
@@ -135,7 +136,7 @@ def update_bulletin(bulletin_id: str, body: BulletinUpdate, _: User = Depends(re
     for field, value in fields.items():
         setattr(b, field, value)
     db.commit()
-    return bulletin_out(db, b)
+    return bulletin_out(db, b, staff=True)
 
 
 @router.post("/{bulletin_id}/media", response_model=BulletinOut, status_code=status.HTTP_202_ACCEPTED)
@@ -148,7 +149,7 @@ def regenerate_media(bulletin_id: str, background: BackgroundTasks, _: User = De
     b.media_status, b.media_error = MediaStatus.processing, None
     db.commit()
     background.add_task(media_jobs.run_bulletin_media, b.id)
-    return bulletin_out(db, b)
+    return bulletin_out(db, b, staff=True)
 
 
 @router.post("/{bulletin_id}/publish", response_model=BulletinOut)
@@ -172,7 +173,7 @@ def publish_bulletin(
     if broadcast:
         row = diffusion.create_broadcast(db, "bulletin", b.id, user.id, "auto")
         background.add_task(diffusion.run_broadcast, row.id)
-    return bulletin_out(db, b)
+    return bulletin_out(db, b, staff=True)
 
 
 @router.post("/{bulletin_id}/unpublish", response_model=BulletinOut)
@@ -183,7 +184,7 @@ def unpublish_bulletin(bulletin_id: str, _: User = Depends(require_permission("c
         raise HTTPException(status.HTTP_409_CONFLICT, "Ce bulletin n'est pas publié.")
     b.status = ContentStatus.archived
     db.commit()
-    return bulletin_out(db, b)
+    return bulletin_out(db, b, staff=True)
 
 
 @router.post("/{bulletin_id}/broadcast", response_model=BroadcastOut, status_code=status.HTTP_202_ACCEPTED)

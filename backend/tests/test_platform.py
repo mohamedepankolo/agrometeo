@@ -35,7 +35,14 @@ def test_device_registration(client, make_user, session, db):
     assert client.post("/me/devices", headers=h, json={"token": "fcm-token-abcdef", "platform": "ios"}).status_code == 204  # idempotent
     assert client.post("/me/devices", headers=h, json={"token": "court"}).status_code == 422
     assert len(db.scalars(select(DeviceToken)).all()) == 1
-    assert client.delete("/me/devices", headers=h, params={"token": "fcm-token-abcdef"}).status_code == 204
+    # DELETE avec corps (pas de jeton dans l'URL, voir point 6 du rapport de vulnérabilité) --
+    # httpx n'expose pas `json=` sur `.delete()`, d'où `.request()`.
+    assert client.request("DELETE", "/me/devices", headers=h, json={"token": "fcm-token-abcdef"}).status_code == 204
+    assert db.scalars(select(DeviceToken)).all() == []
+
+    # ancien contrat (?token= en paramètre d'URL) : encore accepté, pour une appli mobile déjà déployée
+    assert client.post("/me/devices", headers=h, json={"token": "fcm-token-legacy"}).status_code == 204
+    assert client.delete("/me/devices", headers=h, params={"token": "fcm-token-legacy"}).status_code == 204
     assert db.scalars(select(DeviceToken)).all() == []
 
 
@@ -205,12 +212,19 @@ def test_unhandled_exception_returns_clean_json_500(client, monkeypatch):
     assert r.status_code == 500 and r.json() == {"detail": "Erreur interne du serveur."}
 
 
-def test_hsts_depends_on_real_https_not_environment(client):
-    # Pas d'indice HTTPS (appel direct au conteneur, comme en environnement de test) -> pas de HSTS
+def test_docs_gated_by_dev_tools(client):
+    # ENV=test (voir conftest) -> dev_tools actif -> doc interactive disponible, comme /dev/*.
+    # Hors dev/test (staging, prod), `app.main` construit le FastAPI sans docs_url/redoc_url/openapi_url :
+    # mêmes conditions que le routeur /dev (voir test_dev_tools_require_auth), jamais exposées en ligne.
+    assert client.get("/docs").status_code == 200
+    assert client.get("/openapi.json").status_code == 200
+
+
+def test_no_duplicate_hsts_header_from_the_app_itself(client):
+    # Le reverse proxy (seul point qui termine le HTTPS) pose déjà Strict-Transport-Security pour tout
+    # le domaine ; l'app ne doit plus le reposer elle-même (en double, relevé par un test de vulnérabilité).
     assert "Strict-Transport-Security" not in client.get("/health").headers
-    # Le reverse proxy signale HTTPS via X-Forwarded-Proto -> HSTS, peu importe ENV
-    r = client.get("/health", headers={"X-Forwarded-Proto": "https"})
-    assert r.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
+    assert "Strict-Transport-Security" not in client.get("/health", headers={"X-Forwarded-Proto": "https"}).headers
 
 
 def test_unknown_backend_is_refused(monkeypatch):

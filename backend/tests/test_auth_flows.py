@@ -347,26 +347,45 @@ def test_change_password_revokes_sessions(client, make_user):
 
 
 # ------------------------------------------------------------ 2FA
-def test_two_factor_flow_for_admin(client, make_user, clock, session):
+def test_two_factor_flow_for_admin(client, make_user):
+    """Cas par défaut (aucun TOTP configuré) : code de connexion envoyé par e-mail, pas de configuration
+    préalable (pas d'appli d'authentification, plus accessible pour les comptes humains)."""
     make_user(Role.administrateur, email="admin@anam.bf")
 
     r = client.post("/auth/login", json={"identifier": "admin@anam.bf", "password": PASSWORD}).json()
-    assert r["requires_2fa_setup"] and r["tokens"] is None
-    setup_hdr = {"Authorization": f"Bearer {r['setup_token']}"}
-    # le token de configuration ne donne accès à rien d'autre
-    assert client.get("/me", headers=setup_hdr).status_code == 401
-
-    secret = client.post("/auth/2fa/setup", headers=setup_hdr).json()["secret"]
-    clock.advance()
-    assert client.post("/auth/2fa/enable", headers=setup_hdr, json={"code": "000000"}).status_code == 401
-    tokens = client.post("/auth/2fa/enable", headers=setup_hdr, json={"code": pyotp.TOTP(secret).at(clock.t)}).json()
-    assert client.get("/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}).json()["totp_enabled"] is True
-
-    # connexions suivantes : challenge + code
-    r = client.post("/auth/login", json={"identifier": "admin@anam.bf", "password": PASSWORD}).json()
     assert r["requires_2fa"] and r["tokens"] is None
     challenge = r["challenge_token"]
+    assert notifications.OUTBOX[-1]["channel"] == "email" and notifications.OUTBOX[-1]["to"] == "admin@anam.bf"
+
     assert client.post("/auth/2fa/verify", json={"challenge_token": challenge, "code": "123456"}).status_code == 401
+
+    code = _last_code()
+    ok = client.post("/auth/2fa/verify", json={"challenge_token": challenge, "code": code})
+    assert ok.status_code == 200 and ok.json()["access_token"]
+    assert client.get("/me", headers={"Authorization": f"Bearer {ok.json()['access_token']}"}).json()["totp_enabled"] is True
+
+    # le code déjà vérifié ne peut pas resservir (rejeu)
+    assert client.post("/auth/2fa/verify", json={"challenge_token": challenge, "code": code}).status_code == 401
+
+
+def test_two_factor_totp_opt_in(client, make_user, clock, session):
+    """Un compte peut basculer volontairement sur TOTP (ex. compte technique d'automatisation côté
+    CITADEL) : les connexions suivantes utilisent alors l'appli d'authentification, pas l'e-mail."""
+    make_user(Role.administrateur, email="bot@anam.bf")
+    tokens = session.login("bot@anam.bf")
+    hdr = {"Authorization": f"Bearer {tokens['access_token']}"}
+
+    secret = client.post("/auth/2fa/setup", headers=hdr).json()["secret"]
+    clock.advance()
+    assert client.post("/auth/2fa/enable", headers=hdr, json={"code": "000000"}).status_code == 401
+    enabled = client.post("/auth/2fa/enable", headers=hdr, json={"code": pyotp.TOTP(secret).at(clock.t)})
+    assert enabled.status_code == 200
+
+    outbox_len = len(notifications.OUTBOX)
+    r = client.post("/auth/login", json={"identifier": "bot@anam.bf", "password": PASSWORD}).json()
+    assert r["requires_2fa"] and r["tokens"] is None
+    assert len(notifications.OUTBOX) == outbox_len  # aucun e-mail : ce compte utilise TOTP
+    challenge = r["challenge_token"]
 
     # le code déjà utilisé à l'activation ne peut pas resservir (rejeu)
     used = pyotp.TOTP(secret).at(clock.t)

@@ -411,6 +411,10 @@ class DeviceRegister(BaseModel):
     platform: Literal["android", "ios", "web"] = "android"
 
 
+class DeviceUnregister(BaseModel):
+    token: str = Field(min_length=10, max_length=512, description="Jeton Firebase (FCM) de l'appareil")
+
+
 class UsageEventIn(BaseModel):
     content_type: Literal["alert", "bulletin", "advisory"]
     content_id: str

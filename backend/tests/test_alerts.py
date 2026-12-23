@@ -74,12 +74,14 @@ def test_alert_full_lifecycle(client, staff, make_user, db):
     assert set(ready["media"]["files"]) == {"fr", "en", "mos"}
     assert ready["texts"]["mos"] == "Texte moore lu."
 
-    # média de brouillon : refusé au public, accepté pour le personnel (en-tête ou ?token=)
+    # média de brouillon : refusé au public sans signature, accepté pour le personnel (en-tête),
+    # ou via le lien signé déjà fourni par l'API (pas besoin d'en-tête, ex. balise <video>)
     video = ready["media"]["files"]["fr"]["video"]
-    assert client.get(video).status_code == 404
-    assert client.get(video, headers=staff()).content == b"VIDEO-fr"
-    token = staff()["Authorization"].split()[1]
-    assert client.get(video, params={"token": token}).status_code == 200
+    assert "sig=" in video  # URL de brouillon : signée, jamais de jeton d'accès nu dans l'URL
+    bare_video = video.split("?")[0]
+    assert client.get(bare_video).status_code == 404
+    assert client.get(bare_video, headers=staff()).content == b"VIDEO-fr"
+    assert client.get(video).content == b"VIDEO-fr"
 
     # publication + diffusion automatique
     r = client.post(f"/alerts/{aid}/publish", headers=staff())
@@ -251,7 +253,8 @@ def test_alert_without_zone_reaches_everyone_and_language_is_respected(client, s
     # `texts` (narration TTS, mockée en test) -- voir messages._alert_sections. Le mooré/anglais
     # n'a pas ces champs structurés par langue : repli sur `texts[lang]`, donc inchangé.
     assert "Des formations pluvio-orageuses" in by_to["fr@x.bf"] and "English text read." in by_to[en.email]
-    assert "/media/alerts/" in by_to["fr@x.bf"] and "ANAM" in by_to["fr@x.bf"]
+    # Pas de lien audio/vidéo dans l'e-mail (préférence ANAM, cf. messages.render) même quand le média existe.
+    assert "/media/alerts/" not in by_to["fr@x.bf"] and "ANAM" in by_to["fr@x.bf"]
 
 
 def test_sms_can_be_disabled_in_settings(client, staff, make_user, db):
@@ -266,6 +269,7 @@ def test_sms_can_be_disabled_in_settings(client, staff, make_user, db):
 
 def test_failed_and_invalid_deliveries_are_traced(client, staff, make_user, db, monkeypatch):
     _subscriber(make_user, db, "a@x.bf", "Kaya", channels=("email", "push"), token="fcm-token-dead-1")
+    staff()  # connexion (code 2FA par e-mail) avant de simuler une panne SMTP ci-dessous
 
     class Failing:
         simulated = False

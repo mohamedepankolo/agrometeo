@@ -207,39 +207,15 @@ def page_auth():
                 secret = ss.totp.get(pending["identifier"])
                 if secret:
                     code = st.text_input("Code 2FA", value=pyotp.TOTP(secret).now(), key="c2fa")
-                    st.caption("Code pré-rempli avec le secret conservé lors de la configuration de test.")
-                    if st.button("Valider la 2FA"):
-                        data = result(api("POST", "/auth/2fa/verify", json={"challenge_token": pending["challenge_token"], "code": code}))
-                        if data:
-                            _finish_login(data)
+                    st.caption("Code pré-rempli avec le secret TOTP conservé lors de la configuration de test.")
                 else:
-                    st.info("Secret 2FA inconnu de cette session (perdu à la fermeture de la page, ou configuré "
-                            "ailleurs) : impossible de calculer le code sans une vraie application d'authentification.")
-                    if st.button("Réinitialiser la 2FA de ce compte (mode test uniquement)", type="primary"):
-                        d = result(api("POST", "/dev/reset-2fa", params={"identifier": pending["identifier"]}))
-                        if d:
-                            st.success(d["message"])
-                            ss.pending = None
-                            st.rerun()
-            elif pending.get("requires_2fa_setup"):
-                st.warning("Ce rôle exige la 2FA : configuration à faire.")
-                hdr = {"Authorization": f"Bearer {pending['setup_token']}"}
-                if st.button("Générer le secret 2FA"):
-                    d = result(api("POST", "/auth/2fa/setup", headers=hdr))
-                    if d:
-                        ss.totp[pending["identifier"]] = d["secret"]
-                        ss.setup_uri = d["otpauth_uri"]
-                secret = ss.totp.get(pending["identifier"])
-                if secret:
-                    st.code(secret)
-                    st.caption(f"URI pour un QR code : {ss.get('setup_uri')}")
-                    st.caption("En vrai, l'utilisateur le scanne avec une application d'authentification. "
-                               "Ici le code est calculé pour vous.")
-                    code = st.text_input("Code 2FA", pyotp.TOTP(secret).now(), key="c2fa_setup")
-                    if st.button("Activer la 2FA et se connecter"):
-                        data = result(api("POST", "/auth/2fa/enable", headers=hdr, json={"code": code}))
-                        if data:
-                            _finish_login(data)
+                    code = st.text_input("Code 2FA", key="c2fa")
+                    st.caption("Cas par défaut (pas de TOTP configuré sur ce compte) : tapez le code reçu par "
+                               "e-mail (ou lisez-le dans les logs serveur si EMAIL_BACKEND=console).")
+                if st.button("Valider la 2FA"):
+                    data = result(api("POST", "/auth/2fa/verify", json={"challenge_token": pending["challenge_token"], "code": code}))
+                    if data:
+                        _finish_login(data)
 
 
 def _finish_login(tokens: dict):

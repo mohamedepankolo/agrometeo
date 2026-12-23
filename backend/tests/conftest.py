@@ -122,17 +122,14 @@ class Session:
         r = self.client.post("/auth/login", json={"identifier": identifier, "password": password})
         assert r.status_code == 200, r.text
         body = r.json()
-        if body["requires_2fa_setup"]:
-            hdr = {"Authorization": f"Bearer {body['setup_token']}"}
-            secret = self.client.post("/auth/2fa/setup", headers=hdr).json()["secret"]
-            self.secrets[identifier] = secret
-            self.clock.advance()
-            r = self.client.post("/auth/2fa/enable", headers=hdr, json={"code": pyotp.TOTP(secret).at(self.clock.t)})
-            assert r.status_code == 200, r.text
-            return r.json()
         if body["requires_2fa"]:
-            self.clock.advance()
-            code = pyotp.TOTP(self.secrets[identifier]).at(self.clock.t)
+            if identifier in self.secrets:
+                # Compte ayant opté pour TOTP (cf. test dédié) : code généré, pas envoyé par e-mail.
+                self.clock.advance()
+                code = pyotp.TOTP(self.secrets[identifier]).at(self.clock.t)
+            else:
+                # Cas par défaut : code de connexion envoyé par e-mail.
+                code = notifications.OUTBOX[-1]["message"].split("est ")[1][:6]
             r = self.client.post("/auth/2fa/verify", json={"challenge_token": body["challenge_token"], "code": code})
             assert r.status_code == 200, r.text
             return r.json()
@@ -161,6 +158,7 @@ def staff(make_user, session):
             email = f"{role.value}@anam.bf"
             make_user(role, email=email)
             cache[role] = session.headers(email)
+            notifications.OUTBOX.clear()  # la connexion envoie un code 2FA par e-mail : bruit hors sujet ici
         return cache[role]
 
     return _staff

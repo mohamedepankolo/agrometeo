@@ -9,8 +9,14 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .identifiers import classify_identifier
-from .models import PasswordResetCode, RefreshSession, User, VerificationCode, utcnow
-from .notifications import send_account_credentials, send_password_reset_code, send_report_reviewed, send_verification_code
+from .models import PasswordResetCode, RefreshSession, TwoFactorCode, User, VerificationCode, utcnow
+from .notifications import (
+    send_account_credentials,
+    send_password_reset_code,
+    send_report_reviewed,
+    send_two_factor_code,
+    send_verification_code,
+)
 from .schemas import TokenPair
 from .security import (
     create_access_token,
@@ -97,6 +103,35 @@ def issue_password_reset_code(db: Session, user: User, channel: str) -> bool:
     return True
 
 
+# ------------------------------------------------------------------ 2FA par e-mail
+def issue_two_factor_code(db: Session, user: User) -> bool:
+    """Crée et envoie un code de connexion 2FA par e-mail (comptes sans TOTP configuré). Renvoie
+    False si un code récent existe déjà (anti-spam : évite de renvoyer un mail à chaque tentative
+    de connexion rapprochée) ; le code déjà émis reste valable."""
+    s = get_settings()
+    now = utcnow()
+    last = db.scalar(
+        select(TwoFactorCode).where(TwoFactorCode.user_id == user.id, TwoFactorCode.consumed.is_(False))
+        .order_by(TwoFactorCode.created_at.desc()).limit(1)
+    )
+    if last and (now - last.created_at) < timedelta(seconds=s.verification_resend_seconds):
+        return False
+
+    db.execute(update(TwoFactorCode).where(TwoFactorCode.user_id == user.id, TwoFactorCode.consumed.is_(False))
+               .values(consumed=True))
+    code = new_verification_code()
+    db.add(TwoFactorCode(user_id=user.id, code_hash=hash_code(code),
+                         expires_at=now + timedelta(minutes=s.verification_code_minutes)))
+    db.commit()
+
+    try:
+        send_two_factor_code(user.email, code, s.verification_code_minutes)
+    except Exception:
+        audit.exception("échec d'envoi du code 2FA user=%s", user.id)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Envoi du code 2FA impossible, réessayez dans un instant.") from None
+    return True
+
+
 # ------------------------------------------------------------------ verrouillage anti force brute
 def ensure_not_locked(user: User) -> None:
     if user.locked_until and user.locked_until > utcnow():
@@ -116,6 +151,35 @@ def register_failure(db: Session, user: User) -> None:
 def clear_failures(user: User) -> None:
     user.failed_logins = 0
     user.locked_until = None
+
+
+# Compteur en mémoire (processus unique) : le verrouillage par compte ci-dessus ne protège pas contre
+# un identifiant inexistant (jamais compté, voir appel conditionnel à register_failure) ni contre un
+# même client visant des comptes différents. Clé = adresse IP, valeur = horodatages des échecs récents.
+_ip_failures: dict[str, list] = {}
+
+
+def _client_ip(request: Request) -> str:
+    # sap-frontend (reverse proxy devant l'API) pose déjà X-Forwarded-For ; à défaut, IP directe.
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "inconnue"
+
+
+def ensure_ip_not_rate_limited(request: Request) -> None:
+    s = get_settings()
+    ip = _client_ip(request)
+    window_start = utcnow() - timedelta(minutes=s.login_ip_window_minutes)
+    recent = [t for t in _ip_failures.get(ip, []) if t > window_start]
+    _ip_failures[ip] = recent
+    if len(recent) >= s.login_ip_max_failures:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "Trop de tentatives depuis cette adresse : réessayez plus tard.")
+
+
+def register_ip_failure(request: Request) -> None:
+    _ip_failures.setdefault(_client_ip(request), []).append(utcnow())
 
 
 # ------------------------------------------------------------------ sessions

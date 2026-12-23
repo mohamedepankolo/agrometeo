@@ -47,11 +47,17 @@ def source_citation(db: Session) -> str:
     return get_setting(db, "platform.source_citation")
 
 
-def media_info(row) -> MediaInfo:
+def media_info(row, is_public: bool, staff: bool = False) -> MediaInfo:
+    # Tant que le contenu n'est pas publié, GET /media/{path} exige une signature (ou le personnel
+    # connecté) -- un lien signé se suffit à lui-même dans une balise <audio>/<video> sans exposer de
+    # jeton d'accès dans l'URL (contrairement à l'ancien `?token=`, voir platform.get_media).
+    url = storage.media_url if is_public else storage.signed_media_url
     files = {}
     for lang, f in (row.media or {}).items():
-        files[lang] = MediaFiles(audio=storage.media_url(f.get("audio")), video=storage.media_url(f.get("video")))
-    return MediaInfo(status=row.media_status, error=row.media_error, files=files)
+        files[lang] = MediaFiles(audio=url(f.get("audio")), video=url(f.get("video")))
+    # `media_error` peut contenir un détail d'exception technique (ex. l'URL interne d'une API de
+    # traduction) -- jamais sur une route publique, voir `status` (suffisant pour savoir où ça en est).
+    return MediaInfo(status=row.media_status, error=row.media_error if staff else None, files=files)
 
 
 def alert_is_active(alert: Alert, now: datetime | None = None) -> bool:
@@ -70,6 +76,7 @@ def prevention_for(db: Session, alert_type_id: str) -> list[PreventionMessage]:
 
 
 def alert_out(db: Session, alert: Alert, staff: bool = False) -> AlertOut:
+    is_public = alert.status == ContentStatus.published
     return AlertOut(
         id=alert.id,
         type=AlertTypeOut.model_validate(db.get(AlertType, alert.alert_type_id)),
@@ -81,14 +88,16 @@ def alert_out(db: Session, alert: Alert, staff: bool = False) -> AlertOut:
         parsed=alert.parsed,
         texts=alert.texts,
         prevention=[PreventionOut.model_validate(p) for p in prevention_for(db, alert.alert_type_id)],
+        # Exception : toujours publique même en brouillon (aperçu back-office sans auth, voir get_media).
         image_url=storage.media_url(alert.image_path),
-        media=media_info(alert),
+        media=media_info(alert, is_public, staff),
         valid_until=alert.valid_until,
         created_at=alert.created_at,
         published_at=alert.published_at,
         source=source_citation(db),
         raw_text=alert.raw_text if staff else None,
-        created_by=author_out(db, alert.created_by),
+        # Jamais sur une route publique : nom, identifiant et rôle de l'agent permettraient de le cibler.
+        created_by=author_out(db, alert.created_by) if staff else None,
     )
 
 
@@ -112,12 +121,14 @@ def report_out(db: Session, r: Report) -> ReportOut:
     )
 
 
-def bulletin_out(db: Session, b: Bulletin) -> BulletinOut:
+def bulletin_out(db: Session, b: Bulletin, staff: bool = False) -> BulletinOut:
     partner_name = db.get(Partner, b.partner_id).name if b.partner_id else None
+    is_public = b.status == ContentStatus.published
+    pdf_url = storage.media_url(b.pdf_path) if is_public else storage.signed_media_url(b.pdf_path)
     return BulletinOut(
         id=b.id, title=b.title, bulletin_type=b.bulletin_type, partner_id=b.partner_id, partner_name=partner_name,
         date_text=b.date_text, issued_at=b.issued_at, status=b.status, parsed=b.parsed,
-        texts=b.texts, pdf_url=storage.media_url(b.pdf_path), media=media_info(b), created_at=b.created_at,
+        texts=b.texts, pdf_url=pdf_url, media=media_info(b, is_public, staff), created_at=b.created_at,
         published_at=b.published_at, source=source_citation(db),
     )
 

@@ -104,15 +104,8 @@
     <label for="password">Mot de passe</label>
     <input id="password" type="password" autocomplete="current-password">
     <div id="login-2fa" hidden>
-      <label for="code">Code à 6 chiffres (application d'authentification)</label>
+      <label for="code">Code reçu par e-mail (ou application d'authentification pour un compte technique)</label>
       <input id="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
-    </div>
-    <div id="login-2fa-setup" hidden>
-      <p class="hint">Première connexion : dans une application d'authentification (Google Authenticator, Authy…), ajouter un compte manuellement avec cette clé, puis saisir le code généré.</p>
-      <label for="secret-display">Clé secrète</label>
-      <input id="secret-display" type="text" readonly>
-      <label for="setup-code">Code à 6 chiffres</label>
-      <input id="setup-code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
     </div>
     <button id="login-btn" class="btn-primary">Se connecter</button>
     <div id="login-error" class="error" hidden></div>
@@ -138,7 +131,6 @@
   const API = location.origin;
   let accessToken = null;
   let challengeToken = null;
-  let setupToken = null;
 
   const el = (id) => document.getElementById(id);
   const show = (id) => { el(id).hidden = false; };
@@ -159,23 +151,7 @@
     const identifier = el('identifier').value.trim();
     const password = el('password').value;
 
-    // Cas C : on avait deja recu un setup_token, l'utilisateur vient de taper le 1er code
-    if (setupToken) {
-      const code = el('setup-code').value.trim();
-      try {
-        const r = await fetch(`${API}/auth/2fa/enable`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${setupToken}` },
-          body: JSON.stringify({ code }),
-        });
-        const body = await r.json();
-        if (!r.ok) { showError('login-error', body.detail || 'Code incorrect.'); return; }
-        onAuthenticated(body.access_token);
-      } catch (e) { showError('login-error', 'Connexion impossible : ' + e.message); }
-      return;
-    }
-
-    // Cas B : on attend le code 2FA d'un compte deja configure
+    // Cas B : on attend le code 2FA (recu par e-mail, ou via appli d'authentification pour un compte technique)
     if (challengeToken) {
       const code = el('code').value.trim();
       try {
@@ -209,16 +185,6 @@
         show('login-2fa');
         el('login-btn').textContent = 'Valider le code';
         el('code').focus();
-      } else if (body.requires_2fa_setup) {
-        setupToken = body.setup_token;
-        const r2 = await fetch(`${API}/auth/2fa/setup`, {
-          method: 'POST', headers: { Authorization: `Bearer ${setupToken}` },
-        });
-        const body2 = await r2.json();
-        if (!r2.ok) { showError('login-error', body2.detail || 'Erreur de configuration 2FA.'); return; }
-        el('secret-display').value = body2.secret;
-        show('login-2fa-setup');
-        el('login-btn').textContent = 'Activer la 2FA';
       }
     } catch (e) {
       showError('login-error', 'Connexion au serveur impossible : ' + e.message);
@@ -228,7 +194,6 @@
   function onAuthenticated(token) {
     accessToken = token;
     challengeToken = null;
-    setupToken = null;
     hide('login-view');
     show('main-view');
     loadPending();

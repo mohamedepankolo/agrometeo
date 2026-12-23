@@ -21,7 +21,7 @@ def test_bulletin_import_uses_real_pdf_parsing(client, staff):
     assert b["date_text"] == "17 Septembre 2026 à 12 h" and b["issued_at"] == "2026-09-17T12:00:00"
     assert b["title"] == "Bulletin agrométéorologique - 17 Septembre 2026 à 12 h"
     assert b["parsed"]["observed"] and b["parsed"]["forecast"] and isinstance(b["parsed"]["advice"], list)
-    assert b["pdf_url"].endswith("/bulletin.pdf")
+    assert "sig=" in b["pdf_url"] and b["pdf_url"].split("?")[0].endswith("/bulletin.pdf")  # brouillon : signé
 
     media_jobs.wait_idle()
     full = client.get(f"/bulletins/{b['id']}", headers=staff()).json()

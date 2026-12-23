@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,9 +19,8 @@ from ..rbac import (
     get_current_user,
     get_optional_user,
     has_permission,
-    user_from_token,
 )
-from ..schemas_content import ConfigOut, DeviceRegister, RolesOut, UsageEventIn
+from ..schemas_content import ConfigOut, DeviceRegister, DeviceUnregister, RolesOut, UsageEventIn
 from ..seed import get_setting
 
 router = APIRouter(tags=["Plateforme"])
@@ -62,31 +61,25 @@ def roles_and_permissions():
 
 # ============================================================== médias
 @router.get("/media/{path:path}", response_class=FileResponse, tags=["Médias"])
-def get_media(path: str, token: str | None = Query(default=None, description="Token d'accès, pour lire un média non publié dans une balise <video>/<audio>"),
+def get_media(path: str,
               exp: int | None = Query(default=None, include_in_schema=False),
               sig: str | None = Query(default=None, include_in_schema=False),
               user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
     """Fichier généré (audio, vidéo, image, PDF). Les médias des contenus **publiés** sont publics ; ceux
-    des brouillons ne sont lisibles que par le personnel (en-tête `Authorization`, ou `?token=`), à
-    l'exception de la photo d'une alerte (`image_url`) : toujours publique et permanente, même en
-    brouillon, pour un aperçu immédiat au back-office. Les photos et le message vocal de
-    **signalement** (`reports`) ne sont jamais publics, quel que soit leur statut : accessibles soit
-    via le lien signé et temporaire (1h) fourni dans `photo_urls` / `voice_note_url`, soit (sans ce
-    lien) par leur auteur et le personnel uniquement.
+    des brouillons ne sont lisibles que par le personnel (en-tête `Authorization`) ou via un lien signé
+    et temporaire (`?exp=&sig=`, déjà inclus dans l'URL fournie par l'API quand nécessaire -- jamais
+    besoin de coller un jeton d'accès dans l'URL), à l'exception de la photo d'une alerte (`image_url`) :
+    toujours publique et permanente, même en brouillon, pour un aperçu immédiat au back-office. Les
+    photos et le message vocal de **signalement** (`reports`) ne sont jamais publics, quel que soit leur
+    statut : accessibles soit via le lien signé, soit (sans ce lien) par leur auteur et le personnel.
     Les URLs à utiliser sont fournies dans les champs `media` / `image_url` / `pdf_url` des contenus."""
     not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Fichier introuvable.")
     parts = path.split("/")
     if len(parts) < 3 or parts[0] not in {"alerts", "bulletins", "avatars", "partners", "external_documents", "reports"}:
         raise not_found
 
-    def _staff_from_token_or_user() -> User | None:
-        staff = user
-        if staff is None and token:
-            try:
-                staff = user_from_token(db, token)
-            except HTTPException:
-                staff = None
-        return staff
+    def _signature_ok() -> bool:
+        return exp is not None and sig is not None and storage.verify_media_signature(path, exp, sig)
 
     is_public = True
     if parts[0] in ("avatars", "partners", "external_documents"):
@@ -101,9 +94,8 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
         if report is None:
             raise not_found
         is_public = False  # jamais public, voir docstring
-        if not (exp is not None and sig is not None and storage.verify_media_signature(path, exp, sig)):
-            staff = _staff_from_token_or_user()
-            if report.created_by_id != (staff.id if staff else None) and not has_permission(staff, "content:manage"):
+        if not _signature_ok():
+            if report.created_by_id != (user.id if user else None) and not has_permission(user, "content:manage"):
                 raise not_found
     else:
         row = db.get(Alert if parts[0] == "alerts" else Bulletin, parts[1])
@@ -119,8 +111,11 @@ def get_media(path: str, token: str | None = Query(default=None, description="To
         else:
             is_public = row.status == ContentStatus.published
             if not is_public:
-                staff = _staff_from_token_or_user()
-                if not has_permission(staff, "content:manage"):
+                # Le lien signé n'est accepté que tant que le contenu est encore un brouillon (aperçu
+                # avant décision, voir media_info) : une fois annulée/dépubliée, la décision doit
+                # immédiatement couper l'accès, même à un lien émis juste avant son expiration.
+                signed_ok = row.status == ContentStatus.draft and _signature_ok()
+                if not signed_ok and not has_permission(user, "content:manage"):
                     raise not_found
     try:
         file = storage.absolute(path)
@@ -163,9 +158,17 @@ def register_device(body: DeviceRegister, user: User = Depends(get_current_user)
 
 
 @router.delete("/me/devices", status_code=status.HTTP_204_NO_CONTENT, tags=["Profil"])
-def unregister_device(token: str = Query(min_length=10), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Supprime le jeton de l'appareil (à appeler à la déconnexion)."""
-    row = db.scalar(select(DeviceToken).where(DeviceToken.token == token, DeviceToken.user_id == user.id))
+def unregister_device(body: DeviceUnregister | None = Body(default=None),
+                       token: str | None = Query(default=None, min_length=10, include_in_schema=False),
+                       user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Supprime le jeton de l'appareil (à appeler à la déconnexion). Jeton attendu dans le corps
+    (`{"token": ...}`) ; l'ancien `?token=` en paramètre d'URL reste accepté pour ne pas casser une
+    application mobile déjà déployée avec l'ancien contrat, mais ne doit plus être utilisé par un
+    nouveau client (voir le rapport de vulnérabilité, point 6 -- donnée sensible dans une URL)."""
+    device_token = (body.token if body else None) or token
+    if not device_token:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Jeton d'appareil manquant.")
+    row = db.scalar(select(DeviceToken).where(DeviceToken.token == device_token, DeviceToken.user_id == user.id))
     if row:
         db.delete(row)
         db.commit()

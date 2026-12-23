@@ -27,6 +27,10 @@ class Settings(BaseSettings):
 
     login_max_failures: int = 5
     login_lockout_minutes: int = 15
+    # En complément du verrouillage par compte ci-dessus (contourné en testant des identifiants
+    # inexistants, ou en visant des comptes différents depuis une même adresse -- voir services.py).
+    login_ip_max_failures: int = 10
+    login_ip_window_minutes: int = 15
 
     local_account_auto_activate: bool = False
     require_2fa_roles: str = "administrateur,agent_anam"
@@ -40,6 +44,7 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_from: str = ""
+    smtp_from_name: str = "ANAM"
     smtp_starttls: bool = True
 
     totp_issuer: str = "ANAM"

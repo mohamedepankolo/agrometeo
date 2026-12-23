@@ -21,10 +21,10 @@ os.environ.update(
     WRF_INCOMING_DIR=str(Path(sys.argv[1]).resolve().parent),
 )
 
-import pyotp  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import db as dbmod  # noqa: E402
+from app import notifications  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Role, User, UserStatus  # noqa: E402
 from app.security import hash_password  # noqa: E402
@@ -58,9 +58,10 @@ def main():
     client = TestClient(app)
     r = client.post("/auth/login", json={"identifier": "demo-agent@anam.bf", "password": PASSWORD})
     body = r.json()
-    setup_hdr = {"Authorization": f"Bearer {body['setup_token']}"}
-    secret = client.post("/auth/2fa/setup", headers=setup_hdr).json()["secret"]
-    r = client.post("/auth/2fa/enable", headers=setup_hdr, json={"code": pyotp.TOTP(secret).now()})
+    # Backend EMAIL_BACKEND=console (défaut hors prod) : le code 2FA est journalisé dans OUTBOX,
+    # rien n'est réellement envoyé -- pas besoin d'appli d'authentification pour cette démo.
+    code = notifications.OUTBOX[-1]["message"].split("est ")[1][:6]
+    r = client.post("/auth/2fa/verify", json={"challenge_token": body["challenge_token"], "code": code})
     headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     r = client.get("/forecasts/incoming", headers=headers)

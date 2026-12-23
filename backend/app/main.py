@@ -77,8 +77,14 @@ async def lifespan(app: FastAPI):
     yield
 
 
+# Doc interactive (Swagger/Redoc) et schéma OpenAPI : utiles en dev, mais une cartographie complète et
+# commentée de toute l'API n'a rien à faire accessible publiquement sans authentification une fois en ligne.
+_docs_enabled = get_settings().dev_tools
 app = FastAPI(title="ANAM-BF - API de la plateforme agrométéo", description=DESCRIPTION, version="1.0.0",
-              openapi_tags=TAGS, lifespan=lifespan)
+              openapi_tags=TAGS, lifespan=lifespan,
+              docs_url="/docs" if _docs_enabled else None,
+              redoc_url="/redoc" if _docs_enabled else None,
+              openapi_url="/openapi.json" if _docs_enabled else None)
 
 
 class ForwardedPrefixMiddleware:
@@ -99,16 +105,6 @@ class ForwardedPrefixMiddleware:
 
 app.add_middleware(ForwardedPrefixMiddleware)
 
-
-def _is_https(request: Request) -> bool:
-    """La requête arrive-t-elle réellement en HTTPS ? Le conteneur lui-même ne sert qu'en HTTP brut
-    (pas de certificat ici) -- la connexion n'est HTTPS que si un reverse proxy devant lui la termine
-    et le signale via `X-Forwarded-Proto` (convention standard, déjà utilisée pour `X-Forwarded-Prefix`
-    ci-dessus). Sert à décider d'envoyer `Strict-Transport-Security`, qui n'a de sens que si HTTPS est
-    vraiment utilisé -- l'envoyer à tort inciterait le navigateur à exiger HTTPS sur un site qui ne le
-    sert pas encore, cassant l'accès."""
-    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-    return proto == "https" or request.url.scheme == "https"
 
 _settings = get_settings()
 if _settings.cors_origin_list:
@@ -132,8 +128,9 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     if not request.url.path.startswith("/media/"):
         response.headers["Cache-Control"] = "no-store"
-    if _is_https(request):
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # Strict-Transport-Security : volontairement pas posé ici -- le reverse proxy devant l'API (seul
+    # point qui termine le HTTPS, voir anam_deployment_citadel_server) l'ajoute déjà pour tout le
+    # domaine ; le refaire ici produisait un en-tête en double (relevé par un test de vulnérabilité).
     return response
 
 

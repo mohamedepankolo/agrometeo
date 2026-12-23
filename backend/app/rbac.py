@@ -105,11 +105,6 @@ def get_user_for_2fa_setup(
         return _load_user(db, creds.credentials, "2fa_setup")
 
 
-def user_from_token(db: Session, token: str) -> User:
-    """Utilisateur d'un token d'accès passé hors en-tête (ex. lecture d'un média dans une balise <video>)."""
-    return _load_user(db, token, "access")
-
-
 def get_optional_user(
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer), db: Session = Depends(get_db)
 ) -> User | None:

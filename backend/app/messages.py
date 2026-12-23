@@ -164,9 +164,9 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
         advice = _prevention_text(db, content, lang)
         if channel == "email":
             sections = _alert_sections(content, lang)
-            links = _media_links(_media_urls(content, lang))
-            data["html"] = _html_email(title, sections, links, citation)
-            return title, _plain_email(title, sections, links, citation), data
+            # Pas de liens audio/vidéo dans l'e-mail (préférence ANAM) : voir media_info/l'app pour ça.
+            data["html"] = _html_email(title, sections, [], citation)
+            return title, _plain_email(title, sections, [], citation), data
         summary = _first_sentence((content.parsed or {}).get("situation") or content.raw_text, 150)
         body = f"{summary} {advice or ''}".strip()
         if channel == "sms":
@@ -180,9 +180,9 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
         if channel == "email":
             heading = f"{title} - {when}"
             sections = _bulletin_sections(content, lang)
-            links = _media_links(_media_urls(content, lang))
-            data["html"] = _html_email(heading, sections, links, citation)
-            return heading, _plain_email(heading, sections, links, citation), data
+            # Pas de liens audio/vidéo dans l'e-mail (préférence ANAM) : voir media_info/l'app pour ça.
+            data["html"] = _html_email(heading, sections, [], citation)
+            return heading, _plain_email(heading, sections, [], citation), data
         text = {"fr": f"Le bulletin du {when} est disponible.", "en": f"The bulletin of {when} is available."}
         return title, text.get(lang, text["fr"]), data
 

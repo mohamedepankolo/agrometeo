@@ -1,3 +1,5 @@
+import pyotp
+
 from app import notifications
 from app.models import Role
 from conftest import PASSWORD
@@ -96,14 +98,23 @@ def test_disable_user_revokes_sessions(client, make_user, session):
 
 
 def test_reset_two_factor(client, make_user, session):
+    """Un compte ayant opté pour TOTP (téléphone perdu, etc.) retombe sur le code par e-mail une
+    fois sa 2FA réinitialisée par un administrateur -- pas besoin de reconfigurer quoi que ce soit."""
     make_user(Role.administrateur, email="admin@anam.bf")
     agent = make_user(Role.agent_anam, email="agent@anam.bf")
-    session.login("agent@anam.bf")  # configure la 2FA
-    assert client.post("/auth/login", json={"identifier": "agent@anam.bf", "password": PASSWORD}).json()["requires_2fa"]
+    tokens = session.login("agent@anam.bf")  # code par e-mail (cas par défaut)
+    h_agent = {"Authorization": f"Bearer {tokens['access_token']}"}
+    secret = client.post("/auth/2fa/setup", headers=h_agent).json()["secret"]
+    client.post("/auth/2fa/enable", headers=h_agent, json={"code": pyotp.TOTP(secret).at(session.clock.t)})
+    r = client.post("/auth/login", json={"identifier": "agent@anam.bf", "password": PASSWORD}).json()
+    assert r["requires_2fa"]
 
-    h = session.headers("admin@anam.bf")
+    h = session.headers("admin@anam.bf")  # (envoie aussi un code par e-mail, pour admin@anam.bf)
+    outbox_len = len(notifications.OUTBOX)
     assert client.post(f"/admin/users/{agent.id}/reset-2fa", headers=h).status_code == 200
-    assert client.post("/auth/login", json={"identifier": "agent@anam.bf", "password": PASSWORD}).json()["requires_2fa_setup"]
+    r = client.post("/auth/login", json={"identifier": "agent@anam.bf", "password": PASSWORD}).json()
+    assert r["requires_2fa"]
+    assert len(notifications.OUTBOX) == outbox_len + 1  # retombé sur le code par e-mail
 
 
 def test_user_list_filters_and_commune_stats(client, make_user, session):

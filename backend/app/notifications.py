@@ -17,6 +17,7 @@ import logging
 import smtplib
 import time
 from email.message import EmailMessage
+from email.utils import formataddr
 from pathlib import Path
 from urllib.parse import quote
 
@@ -53,7 +54,7 @@ class SmtpEmailSender:
         s = get_settings()
         msg = EmailMessage()
         msg["Subject"] = title or "ANAM"
-        msg["From"] = s.smtp_from
+        msg["From"] = formataddr((s.smtp_from_name, s.smtp_from)) if s.smtp_from_name else s.smtp_from
         msg["To"] = to
         msg.set_content(message)  # repli texte brut (clients qui n'affichent pas le HTML)
         html = (data or {}).get("html")
@@ -187,6 +188,12 @@ def get_sender(channel: str):
 def send_verification_code(channel: str, to: str, code: str, minutes: int) -> None:
     get_sender(channel).send(to, f"ANAM : votre code de vérification est {code}. Il expire dans {minutes} minutes.",
                              title="ANAM - code de vérification")
+
+
+def send_two_factor_code(to: str, code: str, minutes: int) -> None:
+    get_sender("email").send(to, f"ANAM : votre code de connexion est {code}. Il expire dans {minutes} minutes. "
+                             "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.",
+                             title="ANAM - code de connexion")
 
 
 def send_password_reset_code(channel: str, to: str, code: str, minutes: int) -> None:

@@ -52,7 +52,11 @@ def list_bulletins(
         start, end = day_range(date)
         stmt = stmt.where(Bulletin.issued_at >= start, Bulletin.issued_at < end)
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = db.scalars(stmt.order_by(func.coalesce(Bulletin.issued_at, Bulletin.created_at).desc()).limit(limit).offset(offset)).all()
+    # Un bulletin sans date de contenu extraite (`issued_at` NULL, échec du parseur) ne doit jamais
+    # dépasser un bulletin correctement daté sous prétexte qu'il a été chargé plus récemment --
+    # trié par date de chargement (`created_at`) seulement entre bulletins non datés entre eux.
+    rows = db.scalars(stmt.order_by(Bulletin.issued_at.is_(None), Bulletin.issued_at.desc(),
+                                    Bulletin.created_at.desc()).limit(limit).offset(offset)).all()
     staff = has_permission(user, "content:manage")
     return BulletinList(total=total, items=[bulletin_out(db, b, staff) for b in rows])
 
@@ -61,7 +65,8 @@ def list_bulletins(
 def latest_bulletin(user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
     """Dernier bulletin publié (écran d'accueil de l'application)."""
     b = db.scalar(select(Bulletin).where(Bulletin.status == ContentStatus.published)
-                  .order_by(func.coalesce(Bulletin.issued_at, Bulletin.created_at).desc()).limit(1))
+                  .order_by(Bulletin.issued_at.is_(None), Bulletin.issued_at.desc(),
+                            Bulletin.created_at.desc()).limit(1))
     if b is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Aucun bulletin publié.")
     return bulletin_out(db, b, has_permission(user, "content:manage"))

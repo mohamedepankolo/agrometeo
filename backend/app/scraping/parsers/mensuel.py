@@ -13,7 +13,7 @@ from ..errors import BulletinFormatError
 from ..pdf_text import extract_text
 
 _TITLE = re.compile(r"BULLETIN M[EÉ]T[EÉ]OROLOGIQUE MENSUEL", re.IGNORECASE)
-_DATE = re.compile(r"DU\s+\d{1,2}\s+[A-Za-zéûôÉ]+\s+\d{4}")
+_DATE = re.compile(r"DU\s+\d{1,2}(?:er)?\s+[A-Za-zéûôÉ]+\s+\d{4}")
 _FOOTER = re.compile(r"Agence Nationale de la M[ée]t[ée]orologie,\s*01\s*BP.*", re.DOTALL)
 
 

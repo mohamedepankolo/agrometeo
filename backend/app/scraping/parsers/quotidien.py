@@ -33,7 +33,7 @@ _OBSERVED_HEADING = re.compile(r"Le temps des derni[eè]res 24 heures", re.IGNOR
 _FORECAST_HEADING = re.compile(r"Pr[eé]visions valables[^\n]*", re.IGNORECASE)
 _REF_CODE = re.compile(r"PR_02/BN_0\d")
 _FOOTER = re.compile(r"Agence Nationale de la M[eé]t[eé]orologie.*", re.DOTALL)
-_DATE = re.compile(r"\d{1,2}\s+[A-Za-zéûô]+\s+\d{4}\s*(?:[àa]\s*\d{1,2}\s*heures?)?")
+_DATE = re.compile(r"\d{1,2}(?:er)?\s+[A-Za-zéûô]+\s+\d{4}\s*(?:[àa]\s*\d{1,2}\s*heures?)?")
 
 
 def _clean(text: str) -> str:

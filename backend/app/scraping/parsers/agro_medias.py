@@ -24,6 +24,11 @@ def parse(pdf_path: Path) -> dict:
     raw_text = extract_text(pdf_path)
     header_m = _HEADER.search(raw_text)
     periode = re.sub(r"\s+", " ", header_m.group(1)).strip(" .") if header_m else None
+    # `periode` ("01 au 10 décembre 2026") sert aussi de `date_text` : pas de date unique par nature
+    # (voir docstring), mais `routers.common.parse_fr_date` y retrouve quand même la date de fin de
+    # décade ("10 décembre 2026") -- sans ça `issued_at` resterait NULL et ce bulletin se classerait
+    # par date de chargement plutôt que de contenu (voir GET /bulletins et /bulletins/latest).
+    date_text = periode
 
     conseils_m = _CONSEILS_HEADING.search(raw_text)
     if not conseils_m:
@@ -42,4 +47,4 @@ def parse(pdf_path: Path) -> dict:
         + (f", {periode}" if periode else "")
         + f". Avis et conseils : {conseils}"
     )
-    return {"periode": periode, "conseils": conseils, "narration_fr": narration_fr}
+    return {"periode": periode, "date_text": date_text, "conseils": conseils, "narration_fr": narration_fr}

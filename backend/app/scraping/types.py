@@ -47,12 +47,14 @@ _register("bulletin-agrometeologique-decadaire", "Bulletin agrométéo décadair
 _register("bulletin-agrometeorologique-mensuel", "Agrométéo mensuel", True, "agro_mensuel")
 _register("bulletin-agrometeo-pour-les-medias", "Agrométéo médias", True, "agro_medias")
 
-# Types exposés au dropdown back-office pour l'upload manuel (sous-ensemble des 14 ci-dessus).
+# Types exposés au dropdown back-office pour l'upload manuel (sous-ensemble des 14 ci-dessus) --
+# ce sont les 5 types "bulletins généraux (ANAM)" confirmés lors de l'entretien ANAM du 2026-12-22
+# (quotidien, décadaire = BAD, synthétique = hebdomadaire, mensuel, vague de chaleur). Un bulletin
+# "spécifique" (partenaire) n'a pas de type ici : on choisit plutôt un partenaire (voir GET /partners).
 # NB : "mensuel" ici = bulletin-mensuel (Météo), pas bulletin-agrometeorologique-mensuel (Agrométéo)
 # -- à confirmer avec l'ANAM si l'autre était visé, simple à changer (une seule ligne).
-MANUAL_TYPES = ("bulletin-quotidien", "bulletin-hebdomadaire",
-                "bulletin-agrometeologique-decadaire", "bulletin-mensuel",
-                "bulletin-de-previsions-saisonnieres")
+MANUAL_TYPES = ("bulletin-quotidien", "bulletin-agrometeologique-decadaire",
+                "bulletin-hebdomadaire", "bulletin-mensuel", "bulletin-clima-sante")
 
 DEFAULT_TYPE = "bulletin-quotidien"
 DECADAIRE_TYPE = "bulletin-agrometeologique-decadaire"  # seul type qui garde le pipeline riche existant

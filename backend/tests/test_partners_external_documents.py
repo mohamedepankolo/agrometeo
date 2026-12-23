@@ -6,6 +6,7 @@ from conftest import SAMPLES
 
 DECADAIRE_PDF = (SAMPLES / "Bulletin_today.pdf").read_bytes()
 QUOTIDIEN_PDF = (SAMPLES / "Bulletin_quotidien_sample.pdf").read_bytes()
+QUOTIDIEN_18H_PDF = (SAMPLES / "Bulletin_quotidien_18h_sample.pdf").read_bytes()  # édition du soir, sans section "observé"
 HEBDOMADAIRE_PDF = (SAMPLES / "Bulletin_hebdomadaire_sample.pdf").read_bytes()
 MENSUEL_PDF = (SAMPLES / "Bulletin_mensuel_sample.pdf").read_bytes()
 VAGUE_CHALEUR_PDF = (SAMPLES / "Bulletin_vague_chaleur_sample.pdf").read_bytes()
@@ -84,9 +85,8 @@ def test_partner_zones_assignment(client, staff, db):
 # ------------------------------------------------------------ type/partenaire sur POST /bulletins
 def test_bulletin_types_endpoint_lists_manual_types(client):
     types_ = {t["slug"] for t in client.get("/bulletins/types").json()}
-    assert types_ == {"bulletin-quotidien", "bulletin-hebdomadaire",
-                      "bulletin-agrometeologique-decadaire", "bulletin-mensuel",
-                      "bulletin-de-previsions-saisonnieres"}
+    assert types_ == {"bulletin-quotidien", "bulletin-agrometeologique-decadaire",
+                      "bulletin-hebdomadaire", "bulletin-mensuel", "bulletin-clima-sante"}
 
 
 def test_bulletin_wrong_type_for_content_is_rejected(client, staff):
@@ -116,6 +116,16 @@ def test_bulletin_with_partner(client, staff):
                     data={"bulletin_type": "bulletin-agrometeologique-decadaire", "partner_id": partner_id})
     assert r.status_code == 201, r.text
     assert r.json()["partner_id"] == partner_id and r.json()["partner_name"] == "Reclim"
+
+
+def test_bulletin_quotidien_18h_edition_accepted_without_observed_section(client, staff):
+    """Édition du soir (pas de section "temps des dernières 24 heures", juste la prévision) : un
+    vrai 2e bulletin du jour, pas un doublon -- voir backend/app/scraping/parsers/quotidien.py."""
+    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", QUOTIDIEN_18H_PDF, "application/pdf")})
+    assert r.status_code == 201, r.text
+    b = r.json()
+    assert b["bulletin_type"] == "bulletin-quotidien"
+    assert b["parsed"]["observed"] == "" and b["parsed"]["forecast"]
 
 
 def test_bulletin_unknown_partner_rejected(client, staff):

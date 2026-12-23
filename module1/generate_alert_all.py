@@ -43,15 +43,20 @@ def generate_alert_all(image_path: str, text_path: str, out_dir: str | None = No
     alert = parse_alert_text(text_path.read_text(encoding="utf-8"))
 
     text_fr = alert_narration_fr(alert)
-    text_mos = alert_narration_moore(alert)
-    result: dict = {"text_fr": text_fr, "text_mos": text_mos}
+    result: dict = {"text_fr": text_fr}
 
-    # L'anglais repose sur un service gratuit à quota (MyMemory) : s'il refuse, on livre quand même le
-    # français et le mooré, et on signale l'anglais manquant dans result["skipped"].
+    # L'anglais (service gratuit à quota, MyMemory) et le mooré (API CITADEL, réseau externe) peuvent
+    # échouer indépendamment : on livre quand même le français si l'un des deux refuse, et on le
+    # signale dans result["skipped"] (même convention que generate_bulletin_all.py / generate_generic_bulletin.py).
     try:
         result["text_en"] = alert_narration_en(alert)
     except Exception as exc:  # noqa: BLE001
-        result["skipped"] = {"en": f"{type(exc).__name__}: {exc}"[:300]}
+        result.setdefault("skipped", {})["en"] = f"{type(exc).__name__}: {exc}"[:300]
+
+    try:
+        result["text_mos"] = alert_narration_moore(alert)
+    except Exception as exc:  # noqa: BLE001
+        result.setdefault("skipped", {})["mos"] = f"{type(exc).__name__}: {exc}"[:300]
 
     audio_by_lang = {}
     tts = {"fr": tts_french, "en": tts_english, "mos": tts_moore_long}

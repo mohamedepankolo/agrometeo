@@ -19,7 +19,7 @@ def test_bulletin_import_uses_real_pdf_parsing(client, staff):
     b = r.json()
     assert b["status"] == "draft"
     assert b["date_text"] == "17 Septembre 2026 à 12 h" and b["issued_at"] == "2026-09-17T12:00:00"
-    assert b["title"] == "Bulletin agrométéorologique - 17 Septembre 2026 à 12 h"
+    assert b["title"] == "Bulletin agrométéo décadaire - 17 Septembre 2026 à 12 h"
     assert b["parsed"]["observed"] and b["parsed"]["forecast"] and isinstance(b["parsed"]["advice"], list)
     assert "sig=" in b["pdf_url"] and b["pdf_url"].split("?")[0].endswith("/bulletin.pdf")  # brouillon : signé
 
@@ -108,7 +108,7 @@ def test_bulletin_regenerate_media_and_share_kit(client, staff):
     media_jobs.wait_idle()  # sinon la régénération refuse (409) : génération initiale déjà "processing"
     assert client.post(f"/bulletins/{bid}/media", headers=staff()).status_code == 202
     kit = client.get(f"/bulletins/{bid}/share-kit", headers=staff()).json()
-    assert kit["text"]["fr"].startswith("🌦️ *Bulletin agrométéorologique - 17 Septembre 2026 à 12 h*")
+    assert kit["text"]["fr"].startswith("🌦️ *Bulletin agrométéo décadaire - 17 Septembre 2026 à 12 h*")
     assert "🎬 Vidéo : /media/bulletins/" in kit["text"]["mos"]
 
 

@@ -123,7 +123,10 @@ def import_bulletin(background: BackgroundTasks, file: UploadFile = File(descrip
     bulletin.parsed = parsed
     bulletin.date_text = parsed.get("date_text")
     bulletin.issued_at = parse_fr_date(parsed.get("date_text"))
-    bulletin.title = f"Bulletin agrométéorologique - {parsed['date_text']}" if parsed.get("date_text") else bulletin.title
+    # Même convention que external_documents.ingest_external_document : le libellé du type plutôt
+    # qu'un intitulé générique toujours "agrométéorologique", faux pour les 7 autres types manuels.
+    info = bulletin_types.TYPES[bulletin_type]
+    bulletin.title = f"{info.label_fr} - {parsed['date_text']}" if parsed.get("date_text") else info.label_fr
     bulletin.media_status = MediaStatus.processing
     db.commit()
     background.add_task(media_jobs.run_bulletin_media, bulletin.id)

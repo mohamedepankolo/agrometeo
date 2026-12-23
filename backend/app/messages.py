@@ -176,9 +176,13 @@ def render(db: Session, content_type: str, content, lang: str, channel: str) -> 
 
     if content_type == "bulletin":
         when = content.date_text or ""
-        title = {"fr": "Bulletin agrométéorologique", "en": "Agrometeorological bulletin"}.get(lang, "Bulletin agrométéorologique")
+        # `content.title` (pas un libellé générique "agrométéorologique" toujours erroné pour les 7
+        # autres types, voir routers/bulletins.py) -- déjà daté, pas de libellé par type traduit en
+        # anglais (repli générique, qui doit alors ajouter la date lui-même).
+        generic_en = lang == "en"
+        title = "ANAM bulletin" if generic_en else content.title
         if channel == "email":
-            heading = f"{title} - {when}"
+            heading = f"{title} - {when}" if generic_en else title
             sections = _bulletin_sections(content, lang)
             # Pas de liens audio/vidéo dans l'e-mail (préférence ANAM) : voir media_info/l'app pour ça.
             data["html"] = _html_email(heading, sections, [], citation)
@@ -241,7 +245,9 @@ def share_kit(db: Session, content_type: str, content) -> dict:
                         f"{_LEVEL_EMOJI[content.level.value]}\n\n{narration}").strip()
         elif content_type == "bulletin":
             narration = (content.texts or {}).get(lang) or (content.texts or {}).get("fr") or ""
-            body = f"🌦️ *Bulletin agrométéorologique - {content.date_text or ''}*\n\n{narration}"
+            # `content.title` (pas un libellé générique "agrométéorologique" toujours erroné pour les
+            # 7 autres types, voir routers/bulletins.py et external_documents.py) -- déjà du bon type.
+            body = f"🌦️ *{content.title}*\n\n{narration}"
         else:
             title = getattr(content, f"title_{lang}", None) or content.title_fr
             body = f"📢 *{title}*\n\n{getattr(content, f'body_{lang}', None) or content.body_fr}"

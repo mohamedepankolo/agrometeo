@@ -4,6 +4,7 @@ résumés journaliers par zone (température, précipitations, vent, humidité),
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -54,25 +55,46 @@ def _resolve_zone(db: Session, zone_id: str | None, zone_name: str | None) -> Zo
 
 @router.get("/incoming", response_model=list[str])
 def list_incoming_files(_: User = Depends(require_permission("content:manage"))):
-    """Fichiers wrfout présents dans le dossier d'arrivée (`wrf_incoming_dir`), pas encore forcément
-    ingérés. Utile pour choisir le `filename` à passer à `POST /forecasts/ingest`."""
+    """Fichiers wrfout (bruts) ou dossiers "WEBGIS" par date cible (`<AAAA-MM-JJ>`, un fichier par
+    échéance horaire, domaine d02 uniquement -- voir module3/wrf_reader.py:is_webgis_format)
+    présents dans le dossier d'arrivée (`wrf_incoming_dir`), pas encore forcément ingérés. Un
+    dossier est signalé par un '/' final dans la réponse ; passer son nom SANS ce '/' comme
+    `filename` à `POST /forecasts/ingest` (les deux formes sont acceptées, le '/' final est
+    ignoré)."""
     d = Path(get_settings().wrf_incoming_dir)
     if not d.is_absolute():
         d = (Path(__file__).resolve().parents[2] / d).resolve()
     if not d.is_dir():
         return []
-    return sorted(p.name for p in d.iterdir() if p.is_file())
+    return sorted((p.name + "/") if p.is_dir() else p.name for p in d.iterdir())
 
 
 @router.post("/ingest", response_model=ForecastRunOut, status_code=status.HTTP_202_ACCEPTED)
 def ingest_forecast(body: ForecastIngestRequest, background: BackgroundTasks,
                     user: User = Depends(require_permission("content:manage")), db: Session = Depends(get_db)):
-    """Lance l'extraction des prévisions par zone à partir d'un fichier wrfout du dossier d'arrivée.
-    Réponse immédiate (`status=processing`) ; relire `GET /forecasts/runs/{id}` jusqu'à `ready`/`failed`.
-    Domaine déduit du nom de fichier (`wrfout_d02_...` -> `d02`)."""
-    parts = body.filename.split("_")
-    domain = parts[1] if len(parts) > 1 and parts[1].startswith("d") else "?"
-    run = ForecastRun(source_file=body.filename, domain=domain, created_by=user.id, status=MediaStatus.processing)
+    """Lance l'extraction des prévisions par zone à partir d'un fichier wrfout ou d'un dossier de
+    run "WEBGIS" par date cible (voir `GET /forecasts/incoming`) du dossier d'arrivée. Réponse
+    immédiate (`status=processing`) ; relire `GET /forecasts/runs/{id}` jusqu'à `ready`/`failed`.
+    Domaine déduit du nom (`wrfout_d02_...` -> `d02` ; un dossier "WEBGIS" (`<AAAA-MM-JJ>`) est
+    toujours en domaine `d02`, seul domaine retenu pour ce format -- voir module3/README.md).
+
+    Un dossier "WEBGIS" nommé par sa date cible (`<AAAA-MM-JJ>`) REMPLACE une ingestion précédente
+    pour cette même date plutôt que de la refuser (409) : `auto_sync_wrf_incoming.py` resynchronise
+    une date quand un run plus récent la couvre (décision ANAM : "le run le plus récent gagne"),
+    et une nouvelle ingestion doit alors remplacer l'ancienne, pas s'y ajouter en double. Un fichier
+    wrfout brut classique garde le comportement historique (409 si déjà ingéré -- un nom de fichier
+    répété est une vraie erreur dans ce cas, jamais une resynchronisation voulue)."""
+    name = safe_filename(body.filename.rstrip("/"))
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", name):
+        domain = "d02"
+        existing = db.scalar(select(ForecastRun).where(ForecastRun.source_file == name))
+        if existing is not None:
+            db.delete(existing)  # cascade -> ZoneForecast associés (voir models_content.py)
+            db.commit()
+    else:
+        parts = name.split("_")
+        domain = parts[1] if len(parts) > 1 and parts[1].startswith("d") else "?"
+    run = ForecastRun(source_file=name, domain=domain, created_by=user.id, status=MediaStatus.processing)
     db.add(run)
     try:
         db.commit()
@@ -164,9 +186,15 @@ def raw_forecast_variables(
     zone = _resolve_zone(db, zone_id, zone_name)
 
     settings = get_settings()
-    path = Path(settings.wrf_incoming_dir) / safe_filename(run.source_file)
-    if not path.is_absolute():
-        path = (Path(__file__).resolve().parents[2] / path).resolve()
+    base = Path(settings.wrf_incoming_dir)
+    if not base.is_absolute():
+        base = (Path(__file__).resolve().parents[2] / base).resolve()
+    path = base / safe_filename(run.source_file)
+    if path.is_dir():
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "Valeurs brutes non disponibles pour un run \"WEBGIS\" (plusieurs "
+                            "fichiers, un par échéance horaire -- voir module3/README.md) pour "
+                            "l'instant : utiliser GET /forecasts (résumé déjà calculé) pour ce run.")
     if not path.is_file():
         raise HTTPException(status.HTTP_409_CONFLICT,
                             f"Fichier source de cette ingestion introuvable ({run.source_file}) -- "

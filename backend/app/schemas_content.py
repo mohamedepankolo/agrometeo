@@ -527,8 +527,11 @@ class SmsPilotOut(BaseModel):
 
 # ------------------------------------------------------------------ Module 3 : prévisions NetCDF (WRF)
 class ForecastIngestRequest(BaseModel):
-    filename: str = Field(description="Nom du fichier wrfout dans le dossier d'arrivée (wrf_incoming_dir), "
-                                      "ex. 'wrfout_d02_2022-05-23_01:00:00'")
+    filename: str = Field(description="Nom du fichier wrfout, ou d'un dossier de run \"WEBGIS\" "
+                                      "(plusieurs fichiers, un par échéance horaire -- voir "
+                                      "module3/README.md), dans le dossier d'arrivée "
+                                      "(wrf_incoming_dir) -- voir GET /forecasts/incoming. "
+                                      "Ex. 'wrfout_d02_2022-05-23_01-00-00' ou '20261216_00h'")
 
 
 class ForecastRunOut(BaseModel):

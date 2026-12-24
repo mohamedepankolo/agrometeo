@@ -8,6 +8,7 @@ bloquer la requête HTTP le temps d'itérer sur toutes les zones.
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 from sqlalchemy import select
@@ -20,6 +21,16 @@ from .models_content import ForecastRun, MediaStatus, Zone, ZoneForecast
 
 log = logging.getLogger("backend.forecasts")
 
+# Deux ingestions ne doivent jamais tourner en même temps : constaté le 2026-12-24 sur CITADEL avec
+# le format "WEBGIS" (plusieurs dizaines de fichiers ouverts à la fois par ingestion, voir
+# module3/wrf_reader.py) -- des tâches de fond concurrentes (FastAPI BackgroundTasks, threadpool
+# partagé) ouvrant chacune des dizaines de fichiers netCDF4/HDF5 en parallèle font planter la
+# bibliothèque HDF5 ("RuntimeError: NetCDF: HDF error", y compris à l'ouverture d'un tout nouveau
+# fichier) -- HDF5 n'est pas fiable sous accès concurrent multi-thread dans le même processus. Un
+# simple verrou global sérialise les ingestions (quelques dizaines de secondes à quelques minutes
+# chacune, en tâche de fond : une file d'attente est largement acceptable, pas de corruption).
+_ingest_lock = threading.Lock()
+
 
 def run_forecast_ingest(run_id: str) -> None:
     db = new_session()
@@ -28,7 +39,8 @@ def run_forecast_ingest(run_id: str) -> None:
         if run is None:
             return
         try:
-            _ingest(db, run)
+            with _ingest_lock:
+                _ingest(db, run)
             run.status = MediaStatus.ready
         except Exception as exc:  # noqa: BLE001 — l'erreur est rapportée au client, pas perdue
             log.exception("ingestion WRF échouée (run %s, fichier %s)", run.id, run.source_file)
@@ -40,26 +52,39 @@ def run_forecast_ingest(run_id: str) -> None:
         db.close()
 
 
+def _resolve_source(settings, source_file: str) -> Path | list[Path]:
+    """Résout `ForecastRun.source_file` vers soit un fichier wrfout brut unique, soit la liste
+    triée des fichiers d'un run "WEBGIS" (un dossier `wrf_incoming_dir/<source_file>/` contenant un
+    fichier par échéance horaire -- voir module3/wrf_reader.py:is_webgis_format). `Path(...).name` :
+    isole le nom (sans répertoire) -- `source_file` vient à l'origine d'une entrée utilisateur
+    (POST /forecasts/ingest) ; un nom avec '..' ou un chemin absolu ne doit jamais désigner un
+    fichier/dossier hors de wrf_incoming_dir."""
+    base = Path(settings.wrf_incoming_dir)
+    if not base.is_absolute():
+        base = (Path(__file__).resolve().parents[1] / base).resolve()
+    candidate = base / Path(source_file).name
+    if candidate.is_dir():
+        files = sorted(candidate.glob("*.nc"))
+        if not files:
+            raise FileNotFoundError(f"Dossier de run vide dans wrf_incoming_dir : {source_file}")
+        return files
+    if candidate.is_file():
+        return candidate
+    raise FileNotFoundError(f"Fichier ou dossier de run introuvable dans wrf_incoming_dir : {source_file}")
+
+
 def _ingest(db, run: ForecastRun) -> None:
     settings = get_settings()
-    # Path(...).name : isole le nom de fichier (sans répertoire) -- run.source_file vient à
-    # l'origine d'une entrée utilisateur (POST /forecasts/ingest) ; wrf_incoming_dir ne contient
-    # que des fichiers à plat, jamais de sous-dossiers, donc un nom avec '..' ou un chemin
-    # absolu ne désigne jamais un fichier légitime ici.
-    path = Path(settings.wrf_incoming_dir) / Path(run.source_file).name
-    if not path.is_absolute():
-        path = (Path(__file__).resolve().parents[1] / path).resolve()
-    if not path.is_file():
-        raise FileNotFoundError(f"Fichier introuvable dans wrf_incoming_dir : {run.source_file}")
+    source = _resolve_source(settings, run.source_file)
 
     zones = [z for z in db.scalars(select(Zone)) if z.latitude is not None and z.longitude is not None]
     if not zones:
         run.zones_skipped = 0
-        run.forecast_date = bridge.run_date(path)
+        run.forecast_date = bridge.run_date(source)
         return
 
     zone_inputs = {z.id: {"lat": z.latitude, "lon": z.longitude, "geometry": z.geometry} for z in zones}
-    summaries = bridge.daily_summaries_for_zones(path, zone_inputs)
+    summaries = bridge.daily_summaries_for_zones(source, zone_inputs)
     by_id = {z.id: z for z in zones}
 
     done = skipped = 0

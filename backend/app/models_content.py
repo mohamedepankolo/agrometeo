@@ -325,15 +325,18 @@ class UsageEvent(Base):
 
 # ============================================================== Module 3 : prévisions NetCDF (WRF)
 class ForecastRun(Base):
-    """Un fichier WRF ingéré (une journée, un domaine). Le fichier source reste sur disque dans
-    `wrf_incoming_dir` (plusieurs Go : jamais en base, jamais dans le stockage applicatif habituel) ;
-    seul le résumé par zone (ZoneForecast) est conservé."""
+    """Un fichier WRF ingéré (une journée, un domaine) -- ou, pour le format réellement reçu sur
+    CITADEL ("WEBGIS", un fichier par échéance horaire plutôt que par journée, voir
+    module3/README.md), un dossier de run regroupant tous ses fichiers horaires. Le(s) fichier(s)
+    source(nt) reste(nt) sur disque dans `wrf_incoming_dir` (plusieurs Go : jamais en base, jamais
+    dans le stockage applicatif habituel) ; seul le résumé par zone (ZoneForecast) est conservé."""
 
     __tablename__ = "forecast_runs"
     __table_args__ = (UniqueConstraint("source_file", name="uq_forecast_run_source_file"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    source_file: Mapped[str] = mapped_column(String(255))  # ex. "wrfout_d02_2022-05-23_01:00:00"
+    # ex. "wrfout_d02_2022-05-23_01-00-00" (fichier unique) ou "20261216_00h" (dossier de run "WEBGIS")
+    source_file: Mapped[str] = mapped_column(String(255))
     domain: Mapped[str] = mapped_column(String(10))  # ex. "d02"
     forecast_date: Mapped[str | None] = mapped_column(String(10))  # AAAA-MM-JJ, lu dans le fichier
     status: Mapped[MediaStatus] = mapped_column(_enum(MediaStatus), default=MediaStatus.none)

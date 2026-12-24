@@ -156,6 +156,81 @@ Seules les ingestions FUTURES bénéficient automatiquement de la moyenne par po
 besoin d'appeler l'ingestion à la main après un dépôt de fichier. Log :
 `anam-data/auto_ingest/auto_ingest.log`.
 
+## Format réel reçu sur CITADEL : "WEBGIS" (différent du wrfout brut ci-dessus)
+
+Les fichiers réellement déposés par l'ANAM sur le serveur partagé (`/home/data/prevision/
+<AAAAMMJJ>/<00h|12h>/wrfout_d0*_*.nc`, synchronisés par `/home/data/prevision/wrfdownload.sh`
+depuis un serveur amont) ne sont **pas** des wrfout bruts comme les 3 premiers fichiers reçus
+(ci-dessus) : ce sont un dérivé reprocédé en amont par ce même serveur (confirmé via l'attribut
+global `history` du fichier, qui contient la chaîne complète de commandes `cdo`/`ncrename`
+utilisées pour le produire). Différences, détectées par `wrf_reader.is_webgis_format(ds)`
+(absence de `XLAT`) plutôt que par le nom de fichier :
+
+- `XLAT`/`XLONG` (2D par échéance) renommées `lat`/`lon` (2D statiques, mêmes coordonnées réelles).
+- `Times` (chaîne de caractères) absente ; remplacée par `XTIME` (minutes depuis une référence,
+  avec un attribut `units` CF standard, ex. `"minutes since 2026-12-16 01:00:00"`) — lu avec
+  `netCDF4.num2date`, pas de parsing manuel.
+- `PSFC` (pression de surface) **absente** : la formule de Magnus (`_relative_humidity_pct`) ne
+  peut plus être utilisée. **Décision ANAM (2026-12-24)** : approximer l'humidité à 2 m par la RH
+  au niveau de pression le plus proche du sol (`RH` est fournie par niveaux de pression, variable
+  `level` en Pa — on prend l'index de pression maximale) plutôt que de laisser le champ vide.
+  Implémenté dans `_surface_rh_webgis`.
+- **Un fichier par ÉCHÉANCE HORAIRE** plutôt qu'un fichier par journée. Les fonctions `*_multi` de
+  `wrf_reader.py` (`daily_summary_at_point_multi`, `daily_summary_in_polygon_multi`,
+  `daily_summaries_for_zones_multi`, `run_date_multi`) prennent une **liste** de fichiers (un
+  dataset déjà ouvert par fichier, triés par échéance croissante, tous pour UNE SEULE date cible)
+  au lieu d'un fichier unique ; `module3_bridge.py`/`forecast_jobs.py` basculent automatiquement
+  dessus selon que la source résolue est un fichier (`Path`) ou une liste (`list[Path]`).
+- Variables `EXTENDED` (nébulosité, rayonnement, sol...) absentes du jeu réduit conservé par le
+  reprocessing amont : `extended` est toujours `{}` pour un run de ce format.
+
+### Un dossier de run contient en réalité DEUX domaines et PLUSIEURS jours (constaté le 2026-12-24)
+
+Hypothèse de départ fausse (faite sur 3 fichiers seulement) : un dossier `<AAAAMMJJ>/<00h|12h>/`
+ne contient PAS ~24 fichiers d'une seule journée, mais (exemple réel, `20261215/00h`, 156
+fichiers) **deux domaines mélangés** -- `d01` (9 km, région élargie Burkina + pays voisins,
+356 x 526 points) et `d02` (3 km, centré Burkina Faso, 288 x 537 points -- même résolution que
+les 3 échantillons d'origine ci-dessus) -- et **plusieurs jours calendaires par run** (ce run
+`00h` du 15/12 couvre les échéances du 15/12 1h au 18/12 7h, soit ~78 h de délai). **Décision ANAM
+(2026-12-24)** : on ne retient que `d02`, plus précis par commune.
+
+Conséquence directe : une même date cible peut être couverte par PLUSIEURS runs à des échéances
+différentes (le run du 15/12 à 00h ET un run plus récent, ex. 16/12 à 12h, peuvent tous deux
+fournir une prévision pour le 17/12, à des échéances différentes -- 48 h contre 24 h, donc plus ou
+moins fiable). **Décision ANAM (2026-12-24) : le run le plus récent gagne.**
+
+### Côté serveur (CITADEL)
+
+- Pour ce format, `wrf_incoming_dir` (vu par le conteneur) contient un **sous-dossier par date
+  cible** (pas par run) : `wrf_incoming_dir/<AAAA-MM-JJ>/`, avec les fichiers `d02` de cette date
+  provenant du run le PLUS RÉCENT qui la couvre. `GET /forecasts/incoming` liste les dossiers (un
+  '/' final) à côté des fichiers bruts classiques ; `POST /forecasts/ingest` avec
+  `filename=<AAAA-MM-JJ>` déclenche l'extraction -- et REMPLACE (au lieu de refuser en 409) une
+  ingestion déjà faite pour cette date, cohérent avec "le run le plus récent gagne" (voir
+  `routers/forecasts.py:ingest_forecast` -- ce remplacement ne s'applique qu'aux dossiers nommés
+  par date, un fichier wrfout brut classique garde le 409 historique sur un nom répété).
+- `backend/scripts/auto_sync_wrf_incoming.py` (nouveau, tourne sur l'hôte `citadelle`, aucune
+  dépendance tierce) parcourt `/home/data/prevision/` et regroupe les fichiers `d02` de chaque run
+  par date cible (extraite du nom de fichier, pas du nom du dossier de run) ; pour chaque date, ne
+  (re)synchronise que si le run disponible est plus récent que celui déjà utilisé pour cette date
+  (état persisté, `AUTO_SYNC_WRF_STATE`) et si ses fichiers sont stables (aucun modifié depuis
+  `AUTO_SYNC_WRF_STABLE_SECONDS`, 5 min par défaut -- évite de copier une date encore en cours de
+  dépôt par `wrfdownload.sh`). **Fenêtre glissante `AUTO_SYNC_WRF_LOOKBACK_DAYS` (4 jours par
+  défaut)** : ne regarde jamais tout l'historique (`/home/data/prevision/` en garde depuis fin
+  octobre) -- voir "Incident évité" ci-dessous. Chaîné dans `run.sh` AVANT `auto_ingest_wrf.py`
+  (inchangé, appelle toujours juste l'API) -- même cron que l'ingestion existante.
+- **⚠️ Production amont arrêtée depuis le 16/12/2026** (constaté le 24/12/2026) : le serveur
+  source (`webgis@...`) ne fournit plus de nouveau dossier quotidien (`rsync: ... No such file or
+  directory`) — dernier run réellement disponible : `20261215/00h` (couvrant jusqu'au 18/12). Le
+  pipeline décrit ici reprendra automatiquement dès que la production amont reprend ; ce n'est pas
+  un bug côté ANAM-BF.
+- **Incident évité (2026-12-24)** : la toute première version de `auto_sync_wrf_incoming.py`
+  n'avait ni fenêtre glissante ni filtre de domaine -- sur `/home/data/prevision/` (archive depuis
+  fin octobre), elle a commencé à tout copier (deux domaines, ~15 runs, ~9 Go chacun). Repérée et
+  arrêtée avant de remplir le disque (1,2 To restaient libres), fichiers copiés supprimés, cron
+  temporairement ramené à l'ancien comportement (ingestion seule) le temps du correctif. Aucune
+  perte de données ni d'indisponibilité du service.
+
 ## Limites connues / à faire
 
 - **Un seul fichier ingéré jusqu'ici** (23/05/2022). Deux autres (24, 25 mai 2022) ont existé en
@@ -169,3 +244,11 @@ besoin d'appeler l'ingestion à la main après un dépôt de fichier. Log :
 - **Espace disque.** ~252 Go utilisés / 1,4 To libres sur le serveur partagé au 25/11/2026 (chaque
   fichier wrfout ingéré reste ~5 Go+) -- large marge pour l'instant, à surveiller si beaucoup
   d'autres fichiers sont ingérés.
+- **`GET /forecasts/raw` ne prend pas encore en charge un run "WEBGIS"** (409 explicite plutôt
+  qu'un plantage) : chaque variable brute y est lue dans un seul fichier via les conventions de
+  dimensions du format brut (`Time`/`south_north`/`west_east`), qui ne correspondent plus à ce
+  format (`time`/`nlat`/`nlon`, variables à 4 dimensions en profil de pression plutôt qu'en profil
+  de sol). `GET /forecasts` (résumé déjà calculé) reste disponible pour ces runs. À adapter si le
+  besoin de parcourir les variables brutes d'un run "WEBGIS" se confirme.
+- **Humidité approximée, pas calculée**, pour les runs "WEBGIS" (voir section dédiée plus haut) :
+  RH au niveau de pression le plus proche du sol, pas une vraie RH à 2 m (PSFC absente en amont).

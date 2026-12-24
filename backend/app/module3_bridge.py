@@ -25,12 +25,16 @@ def _load():
         sys.path.append(str(module_dir))
 
 
-def run_date(path: Path) -> str:
-    """Jour couvert par un fichier wrfout (AAAA-MM-JJ), lu dans ses données (variable Times)."""
+def run_date(source: Path | list[Path]) -> str:
+    """Jour couvert par une ingestion (AAAA-MM-JJ). `source` est soit un fichier wrfout brut unique
+    (lu dans sa variable Times), soit une liste de fichiers "WEBGIS" triés par échéance (un run,
+    voir module3/wrf_reader.py:is_webgis_format -- lu dans le premier fichier)."""
     _load()
     import wrf_reader
 
-    ds = wrf_reader.open_wrf(path)
+    if isinstance(source, (list, tuple)):
+        return wrf_reader.run_date_multi(source)
+    ds = wrf_reader.open_wrf(source)
     try:
         return wrf_reader.run_date(ds)
     finally:
@@ -45,13 +49,17 @@ def daily_summaries(path: Path, points: dict[str, tuple[float, float]]) -> dict[
     return wrf_reader.daily_summaries(path, points)
 
 
-def daily_summaries_for_zones(path: Path, zones: dict[str, dict]) -> dict[str, dict]:
+def daily_summaries_for_zones(source: Path | list[Path], zones: dict[str, dict]) -> dict[str, dict]:
     """Résumé journalier par zone, moyenné sur le contour GeoJSON de la zone si elle en a un
-    (`zones[id] = {"lat", "lon", "geometry"}`), sinon par point le plus proche."""
+    (`zones[id] = {"lat", "lon", "geometry"}`), sinon par point le plus proche. `source` est soit un
+    fichier wrfout brut unique, soit une liste de fichiers "WEBGIS" triés par échéance (un run,
+    voir module3/wrf_reader.py:is_webgis_format)."""
     _load()
     import wrf_reader
 
-    return wrf_reader.daily_summaries_for_zones(path, zones)
+    if isinstance(source, (list, tuple)):
+        return wrf_reader.daily_summaries_for_zones_multi(source, zones)
+    return wrf_reader.daily_summaries_for_zones(source, zones)
 
 
 def list_variables() -> list[dict]:

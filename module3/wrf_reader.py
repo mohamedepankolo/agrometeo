@@ -23,6 +23,10 @@ Trois niveaux d'accès, du plus simple au plus complet :
 
 Ce module ne connaît ni la base de données ni l'API : extraction pure à partir d'un fichier et de
 coordonnées. L'intégration backend est dans backend/app/module3_bridge.py.
+
+Les fichiers réellement reçus sur CITADEL sont un format différent ("WEBGIS", reprocédé en amont,
+un fichier par échéance horaire plutôt que par journée) -- voir `is_webgis_format` et les fonctions
+`*_multi` plus bas, ainsi que module3/README.md pour le détail complet.
 """
 from __future__ import annotations
 
@@ -125,11 +129,55 @@ def _nearest_index(ds, lat: float, lon: float) -> tuple[int, int, float]:
     Renvoie (indice_sud_nord, indice_ouest_est, distance_km réelle au point choisi)."""
     xlat = ds.variables["XLAT"][0, :, :]
     xlong = ds.variables["XLONG"][0, :, :]
+    return _nearest_index_arrays(np.asarray(xlat), np.asarray(xlong), lat, lon)
+
+
+def _nearest_index_arrays(xlat: np.ndarray, xlong: np.ndarray, lat: float, lon: float) -> tuple[int, int, float]:
     d2 = (xlat - lat) ** 2 + (xlong - lon) ** 2
     iy, ix = np.unravel_index(np.argmin(d2), d2.shape)
     found_lat, found_lon = float(xlat[iy, ix]), float(xlong[iy, ix])
     distance_km = _haversine_km(lat, lon, found_lat, found_lon)
     return int(iy), int(ix), distance_km
+
+
+def is_webgis_format(ds) -> bool:
+    """Format "WEBGIS" : les fichiers réels reçus par l'ANAM sur CITADEL (`/home/data/prevision/`)
+    ne sont PAS des wrfout bruts mais un dérivé reprocédé en amont (voir module3/README.md) :
+    - XLAT/XLONG (2D, par échéance) -> renommées lat/lon (2D, statiques) ;
+    - Times (chaîne de caractères) -> absente, remplacée par XTIME (minutes depuis le début du run,
+      avec un attribut `units` CF standard) ;
+    - PSFC absente -- l'humidité 2 m ne peut donc plus être calculée par la formule de Magnus ;
+      approximée par la RH au niveau de pression le plus proche du sol (décision ANAM, voir
+      module3/README.md) ;
+    - un fichier par ÉCHÉANCE HORAIRE plutôt qu'un fichier par journée (~24-48 fichiers par run).
+    Détecté par l'absence de XLAT (toujours présente dans un wrfout brut), plutôt que par le nom de
+    fichier (pas fiable)."""
+    return "XLAT" not in ds.variables and "lat" in ds.variables
+
+
+def _nearest_index_webgis(ds, lat: float, lon: float) -> tuple[int, int, float]:
+    xlat = np.asarray(ds.variables["lat"][:, :])
+    xlong = np.asarray(ds.variables["lon"][:, :])
+    return _nearest_index_arrays(xlat, xlong, lat, lon)
+
+
+def _file_datetime_webgis(ds):
+    """Horodatage du fichier (une seule échéance), lu dans XTIME/units (CF standard) plutôt que
+    dans Times (absente de ce format) ou le nom de fichier."""
+    import netCDF4
+
+    xtime = ds.variables["XTIME"]
+    return netCDF4.num2date(np.asarray(xtime[:]).reshape(-1)[0], xtime.units)
+
+
+def _surface_rh_webgis(ds, iy: int, ix: int) -> float:
+    """Approximation acceptée (voir `is_webgis_format`) : RH au niveau de pression le plus proche du
+    sol (pression maximale parmi les niveaux disponibles), faute de PSFC pour calculer la vraie
+    RH à 2 m."""
+    level = np.asarray(ds.variables["level"][:]).reshape(-1)
+    level_idx = int(np.argmax(level))
+    rh = float(np.asarray(ds.variables["RH"][0, level_idx, iy, ix]))
+    return float(np.clip(rh, 0.0, 100.0))
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -228,12 +276,16 @@ def _grid_points_in_polygon(ds, geometry: dict) -> list[tuple[int, int]]:
     GeoJSON donné. Recherche restreinte à la boîte englobante du polygone (grille 3 km : la
     boîte ne contient jamais plus de quelques dizaines de points, donc une boucle Python est
     largement assez rapide, pas besoin de shapely.vectorized)."""
+    xlat = np.asarray(ds.variables["XLAT"][0, :, :])
+    xlong = np.asarray(ds.variables["XLONG"][0, :, :])
+    return _grid_points_in_polygon_arrays(xlat, xlong, geometry)
+
+
+def _grid_points_in_polygon_arrays(xlat: np.ndarray, xlong: np.ndarray, geometry: dict) -> list[tuple[int, int]]:
     from shapely.geometry import Point, shape
 
     poly = shape(geometry)
     minx, miny, maxx, maxy = poly.bounds
-    xlat = np.asarray(ds.variables["XLAT"][0, :, :])
-    xlong = np.asarray(ds.variables["XLONG"][0, :, :])
     bbox = (xlat >= miny) & (xlat <= maxy) & (xlong >= minx) & (xlong <= maxx)
     cells = []
     for iy, ix in np.argwhere(bbox):
@@ -373,5 +425,136 @@ def raw_variables_at_point(path: str | Path, lat: float, lon: float, variables: 
         if errors:
             out["_errors"] = errors
         return out
+    finally:
+        ds.close()
+
+
+# --- Format "WEBGIS" (fichiers réels CITADEL, voir is_webgis_format) : un "run" est une liste de
+# fichiers (un par échéance horaire) couvrant une seule journée de simulation, plutôt qu'un fichier
+# unique. Les fonctions ci-dessous prennent une liste de Dataset déjà ouverts (même convention que
+# daily_summary_at_point/daily_summary_in_polygon, qui prennent un Dataset déjà ouvert) : à ouvrir/
+# fermer une seule fois côté appelant (daily_summaries_for_zones_multi) pour ne pas rouvrir les
+# fichiers à chaque zone.
+
+def daily_summary_at_point_multi(datasets: list, lat: float, lon: float) -> DailySummary:
+    """Comme `daily_summary_at_point`, pour une liste de fichiers "WEBGIS" (un par échéance
+    horaire, voir is_webgis_format) couvrant une seule journée de simulation -- `datasets` doit
+    déjà être triée par échéance croissante (fait par l'appelant, voir module3_bridge.py)."""
+    iy, ix, distance_km = _nearest_index_webgis(datasets[0], lat, lon)
+
+    def _series(name: str) -> np.ndarray:
+        return np.array([float(np.asarray(ds.variables[name][0, iy, ix])) for ds in datasets])
+
+    t2 = _series("T2")
+    u10 = _series("U10")
+    v10 = _series("V10")
+    rainc = _series("RAINC")
+    rainnc = _series("RAINNC")
+    rh = np.array([_surface_rh_webgis(ds, iy, ix) for ds in datasets])
+
+    wind_speed = np.sqrt(u10**2 + v10**2)
+    # RAINC/RAINNC sont des cumuls depuis le début de la simulation complète (pas juste ce run) :
+    # la pluie DE CETTE JOURNÉE est la différence entre la dernière et la première échéance du run.
+    precip_total = float((rainc[-1] + rainnc[-1]) - (rainc[0] + rainnc[0]))
+    t2_c = t2 - 273.15
+    xlat = np.asarray(datasets[0].variables["lat"][:, :])
+    xlong = np.asarray(datasets[0].variables["lon"][:, :])
+
+    return DailySummary(
+        forecast_date=_file_datetime_webgis(datasets[0]).strftime("%Y-%m-%d"),
+        lat_used=float(xlat[iy, ix]),
+        lon_used=float(xlong[iy, ix]),
+        distance_km=distance_km,
+        temp_min_c=float(t2_c.min()),
+        temp_max_c=float(t2_c.max()),
+        temp_mean_c=float(t2_c.mean()),
+        precip_total_mm=max(precip_total, 0.0),
+        wind_speed_mean_ms=float(wind_speed.mean()),
+        wind_speed_max_ms=float(wind_speed.max()),
+        humidity_mean_pct=float(rh.mean()),
+        # Les variables EXTENDED (CLDFRAC2D, SWDOWN, SMOIS...) ne font pas partie du jeu réduit
+        # conservé par le reprocessing amont (voir is_webgis_format) : rien à résumer ici.
+        extended={},
+    )
+
+
+def daily_summary_in_polygon_multi(datasets: list, geometry: dict) -> DailySummary:
+    """Comme `daily_summary_in_polygon`, pour une liste de fichiers "WEBGIS" couvrant une seule
+    journée de simulation (voir daily_summary_at_point_multi)."""
+    xlat = np.asarray(datasets[0].variables["lat"][:, :])
+    xlong = np.asarray(datasets[0].variables["lon"][:, :])
+    cells = _grid_points_in_polygon_arrays(xlat, xlong, geometry)
+    if not cells:
+        from shapely.geometry import shape
+
+        c = shape(geometry).centroid
+        return daily_summary_at_point_multi(datasets, c.y, c.x)
+
+    def _series(name: str) -> np.ndarray:
+        return np.array([
+            float(np.mean([np.asarray(ds.variables[name][0, iy, ix]) for iy, ix in cells]))
+            for ds in datasets
+        ])
+
+    t2 = _series("T2")
+    u10 = _series("U10")
+    v10 = _series("V10")
+    rainc = _series("RAINC")
+    rainnc = _series("RAINNC")
+
+    level = np.asarray(datasets[0].variables["level"][:]).reshape(-1)
+    level_idx = int(np.argmax(level))
+    rh = np.array([
+        float(np.clip(np.mean([np.asarray(ds.variables["RH"][0, level_idx, iy, ix]) for iy, ix in cells]), 0.0, 100.0))
+        for ds in datasets
+    ])
+
+    wind_speed = np.sqrt(u10**2 + v10**2)
+    precip_total = float((rainc[-1] + rainnc[-1]) - (rainc[0] + rainnc[0]))
+    t2_c = t2 - 273.15
+    lat_used = float(np.mean([xlat[iy, ix] for iy, ix in cells]))
+    lon_used = float(np.mean([xlong[iy, ix] for iy, ix in cells]))
+
+    return DailySummary(
+        forecast_date=_file_datetime_webgis(datasets[0]).strftime("%Y-%m-%d"),
+        lat_used=lat_used,
+        lon_used=lon_used,
+        distance_km=0.0,
+        temp_min_c=float(t2_c.min()),
+        temp_max_c=float(t2_c.max()),
+        temp_mean_c=float(t2_c.mean()),
+        precip_total_mm=max(precip_total, 0.0),
+        wind_speed_mean_ms=float(wind_speed.mean()),
+        wind_speed_max_ms=float(wind_speed.max()),
+        humidity_mean_pct=float(rh.mean()),
+        extended={},
+    )
+
+
+def daily_summaries_for_zones_multi(paths: list[str | Path], zones: dict[str, dict]) -> dict[str, dict]:
+    """Comme `daily_summaries_for_zones`, pour un run "WEBGIS" (plusieurs fichiers, un par échéance
+    horaire -- voir is_webgis_format). `paths` doit être trié par échéance croissante (fait par
+    l'appelant, voir module3_bridge.py). Ouvre tous les fichiers une seule fois pour toutes les
+    zones (comme daily_summaries_for_zones), pas un ouvre/ferme par zone."""
+    datasets = [open_wrf(p) for p in paths]
+    try:
+        out: dict[str, dict] = {}
+        for key, zone in zones.items():
+            geometry = zone.get("geometry")
+            if geometry:
+                out[key] = daily_summary_in_polygon_multi(datasets, geometry).as_dict()
+            else:
+                out[key] = daily_summary_at_point_multi(datasets, zone["lat"], zone["lon"]).as_dict()
+        return out
+    finally:
+        for ds in datasets:
+            ds.close()
+
+
+def run_date_multi(paths: list[str | Path]) -> str:
+    """Jour couvert par un run "WEBGIS" (celui de sa première échéance)."""
+    ds = open_wrf(paths[0])
+    try:
+        return _file_datetime_webgis(ds).strftime("%Y-%m-%d")
     finally:
         ds.close()

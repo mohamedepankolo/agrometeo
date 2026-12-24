@@ -95,6 +95,76 @@ def wrf_file(tmp_path, monkeypatch):
     return filename
 
 
+def _write_fake_webgis_hour(path: Path, t2_k: float, rainc: float, rainnc: float, units: str) -> None:
+    """Un fichier "WEBGIS" (voir module3/wrf_reader.py:is_webgis_format) : une seule échéance
+    horaire, lat/lon (2D, statiques) au lieu de XLAT/XLONG, XTIME (+ units CF) au lieu de Times,
+    pas de PSFC -- RH fournie seulement par niveau de pression (variable `level`, en Pa)."""
+    import netCDF4
+
+    ny, nx, nlev = 4, 5, 3
+    ds = netCDF4.Dataset(path, "w", format="NETCDF4")
+    try:
+        ds.createDimension("time", 1)
+        ds.createDimension("nlat", ny)
+        ds.createDimension("nlon", nx)
+        ds.createDimension("nlev", nlev)
+
+        lat0, lon0, step = 12.5, -1.6, 0.1
+        lat2d = np.array([[lat0 + j * step for _ in range(nx)] for j in range(ny)])
+        lon2d = np.array([[lon0 + i * step for i in range(nx)] for _ in range(ny)])
+        ds.createVariable("lat", "f4", ("nlat", "nlon"))[:] = lat2d
+        ds.createVariable("lon", "f4", ("nlat", "nlon"))[:] = lon2d
+
+        xtime = ds.createVariable("XTIME", "f8", ("time",))
+        xtime.units = units
+        xtime[:] = [0.0]
+
+        def surf(name, fill):
+            var = ds.createVariable(name, "f4", ("time", "nlat", "nlon"))
+            var[:] = fill
+
+        surf("T2", t2_k)
+        surf("U10", 2.0)
+        surf("V10", 1.0)
+        surf("RAINC", rainc)
+        surf("RAINNC", rainnc)
+
+        # Pression decroissante avec l'altitude (index 0 = plus proche du sol) ; RH differente par
+        # niveau pour verifier que l'index "le plus proche du sol" (pression max) est bien choisi.
+        ds.createVariable("level", "f4", ("nlev",))[:] = [100000.0, 97000.0, 85000.0]
+        rh = ds.createVariable("RH", "f4", ("time", "nlev", "nlat", "nlon"))
+        rh[0, 0] = 55.0
+        rh[0, 1] = 40.0
+        rh[0, 2] = 20.0
+    finally:
+        ds.close()
+
+
+@pytest.fixture
+def wrf_webgis_run(tmp_path, monkeypatch):
+    """Un dossier "WEBGIS" réel (voir module3/README.md), nommé par sa date cible (pas par run --
+    `auto_sync_wrf_incoming.py` resynchronise par date, "le run le plus récent gagne", voir
+    AUTO_SYNC_WRF_LOOKBACK_DAYS) : un fichier par échéance horaire, domaine d02 uniquement.
+    `GET /forecasts/incoming` le liste comme `<date>/`, `POST /forecasts/ingest` avec
+    `filename=<date>` déclenche l'extraction sur tous ses fichiers."""
+    incoming = tmp_path / "wrf_incoming"
+    incoming.mkdir()
+    target_date = "2026-12-16"
+    run_dir = incoming / target_date
+    run_dir.mkdir()
+    # T2 (28C, 35C, 30C) et cumuls de pluie (0/0 -> 2/1 -> 3/1.5, soit 4.5 mm) : memes valeurs que
+    # le fichier de test brut (wrf_file), pour comparer facilement les resumes entre les 2 formats.
+    hours = [
+        ("wrfout_d02_2026-12-16_01-00-00.nc", 301.15, 0.0, 0.0, "minutes since 2026-12-16 01:00:00"),
+        ("wrfout_d02_2026-12-16_12-00-00.nc", 308.15, 2.0, 1.0, "minutes since 2026-12-16 12:00:00"),
+        ("wrfout_d02_2026-12-16_23-00-00.nc", 303.15, 3.0, 1.5, "minutes since 2026-12-16 23:00:00"),
+    ]
+    for filename, t2_k, rainc, rainnc, units in hours:
+        _write_fake_webgis_hour(run_dir / filename, t2_k, rainc, rainnc, units)
+    monkeypatch.setattr(get_settings(), "wrf_incoming_dir", str(incoming))
+    return target_date
+
+
 @pytest.fixture
 def no_preexisting_zones(db):
     """Les communes pilotes seedées par défaut ont de vraies coordonnées (Module 3) qui tombent
@@ -405,3 +475,99 @@ def test_raw_variable_requires_source_file_still_present(client, staff, wrf_file
     r = client.get("/forecasts/raw", headers=headers,
                    params={"run_id": run_id, "zone_id": pilot_zone.id, "variable": "T2"})
     assert r.status_code == 409
+
+
+# --- Format "WEBGIS" (fichiers réels CITADEL, voir module3/wrf_reader.py:is_webgis_format) : un
+# run est un dossier de fichiers horaires plutôt qu'un fichier unique -- voir wrf_webgis_run.
+
+def test_wrf_reader_extracts_plausible_daily_summary_webgis(wrf_webgis_run, tmp_path):
+    """Logique pure (module3/wrf_reader.py), format "WEBGIS" : mêmes valeurs que le format brut
+    (wrf_file) -- température/pluie identiques, humidité approximée par la RH du niveau de
+    pression le plus proche du sol (100000 Pa -> 55 %, voir wrf_webgis_run/_write_fake_webgis_hour)."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "module3"))
+    import wrf_reader
+
+    run_dir = Path(get_settings().wrf_incoming_dir) / wrf_webgis_run
+    paths = sorted(run_dir.glob("*.nc"))
+    datasets = [wrf_reader.open_wrf(p) for p in paths]
+    try:
+        assert wrf_reader.is_webgis_format(datasets[0])
+        summary = wrf_reader.daily_summary_at_point_multi(datasets, *IN_DOMAIN)
+    finally:
+        for ds in datasets:
+            ds.close()
+    assert summary.forecast_date == "2026-12-16"
+    assert summary.distance_km < 1.0
+    assert summary.temp_min_c == pytest.approx(28.0, abs=0.1)
+    assert summary.temp_max_c == pytest.approx(35.0, abs=0.1)
+    assert summary.precip_total_mm == pytest.approx(4.5, abs=0.1)
+    assert summary.humidity_mean_pct == pytest.approx(55.0, abs=0.1)
+    assert summary.extended == {}
+
+
+def test_list_incoming_files_marks_run_directory_with_trailing_slash(client, staff, wrf_webgis_run):
+    r = client.get("/forecasts/incoming", headers=staff(Role.agent_anam))
+    assert r.status_code == 200
+    assert f"{wrf_webgis_run}/" in r.json()
+
+
+def test_ingest_webgis_run_then_list_forecasts(client, staff, wrf_webgis_run, pilot_zone, far_zone):
+    """Ingestion d'un run "WEBGIS" (dossier de fichiers horaires) via l'API, comme pour un fichier
+    unique classique -- même résultat attendu (voir test_ingest_then_list_forecasts)."""
+    headers = staff(Role.agent_anam)
+    r = client.post("/forecasts/ingest", json={"filename": f"{wrf_webgis_run}/"}, headers=headers)
+    assert r.status_code == 202, r.text
+    run_id = r.json()["id"]
+
+    run = client.get(f"/forecasts/runs/{run_id}", headers=headers).json()
+    assert run["status"] == "ready", run
+    assert run["source_file"] == wrf_webgis_run  # le '/' final n'est pas stocké
+    assert run["domain"] == "d02"
+    assert run["forecast_date"] == "2026-12-16"
+    assert run["zones_done"] == 1
+    assert run["zones_skipped"] == 1
+
+    item = client.get("/forecasts", params={"zone_id": pilot_zone.id}).json()[0]
+    assert item["temp_max_c"] == pytest.approx(35.0, abs=0.1)
+    assert item["precip_total_mm"] == pytest.approx(4.5, abs=0.1)
+    assert item["humidity_mean_pct"] == pytest.approx(55.0, abs=0.1)
+
+
+def test_ingest_webgis_run_again_replaces_instead_of_conflicting(client, staff, wrf_webgis_run, pilot_zone):
+    """Décision ANAM : "le run le plus récent gagne" -- une date déjà ingérée (dossier "WEBGIS",
+    nommé par sa date cible) est REMPLACÉE par une nouvelle ingestion (pas de 409, contrairement à
+    un fichier wrfout brut classique -- voir test_ingest_same_file_twice_conflicts) : l'ancien
+    ForecastRun et ses ZoneForecast sont supprimés, remplacés par ceux de la nouvelle ingestion."""
+    headers = staff(Role.agent_anam)
+    r1 = client.post("/forecasts/ingest", json={"filename": wrf_webgis_run}, headers=headers)
+    assert r1.status_code == 202
+    old_run_id = r1.json()["id"]
+
+    r2 = client.post("/forecasts/ingest", json={"filename": wrf_webgis_run}, headers=headers)
+    assert r2.status_code == 202, r2.text
+    new_run_id = r2.json()["id"]
+    assert new_run_id != old_run_id
+
+    assert client.get(f"/forecasts/runs/{old_run_id}", headers=headers).status_code == 404
+    new_run = client.get(f"/forecasts/runs/{new_run_id}", headers=headers).json()
+    assert new_run["status"] == "ready"
+
+    # Un seul resume par zone (l'ancien a bien ete supprime par la cascade, pas duplique)
+    items = client.get("/forecasts", params={"zone_id": pilot_zone.id}).json()
+    assert len(items) == 1
+    assert items[0]["run_id"] == new_run_id
+
+
+def test_raw_variable_rejects_webgis_run(client, staff, wrf_webgis_run, pilot_zone):
+    """Pas encore pris en charge pour un run multi-fichiers (voir routers/forecasts.py) : 409
+    explicite plutôt qu'une erreur serveur."""
+    headers = staff(Role.agent_anam)
+    r = client.post("/forecasts/ingest", json={"filename": wrf_webgis_run}, headers=headers)
+    run_id = r.json()["id"]
+
+    r = client.get("/forecasts/raw", headers=headers,
+                   params={"run_id": run_id, "zone_id": pilot_zone.id, "variable": "T2"})
+    assert r.status_code == 409
+    assert "WEBGIS" in r.json()["detail"]

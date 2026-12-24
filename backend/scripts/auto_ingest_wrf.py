@@ -65,7 +65,11 @@ def main() -> int:
     runs = requests.get(f"{BASE_URL}/forecasts/runs", headers=headers, params={"limit": 100}, timeout=20).json()
     already_known = {run["source_file"] for run in runs}
 
-    todo = [f for f in incoming if f not in already_known]
+    # Un dossier de run "WEBGIS" (plusieurs fichiers, un par echeance -- voir
+    # module3/wrf_reader.py:is_webgis_format) est signale par un '/' final dans /forecasts/incoming
+    # (voir routers/forecasts.py) ; ForecastRun.source_file le stocke sans ce '/'.
+    incoming_names = sorted({f.rstrip("/") for f in incoming})
+    todo = [f for f in incoming_names if f not in already_known]
     if not todo:
         log(f"rien à faire ({len(incoming)} fichier(s) dans wrf_incoming_dir, tous déjà ingérés)")
         return 0

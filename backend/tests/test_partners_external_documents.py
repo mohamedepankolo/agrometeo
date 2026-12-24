@@ -132,6 +132,7 @@ def test_bulletin_with_partner(client, staff):
                     data={"bulletin_type": "bulletin-agrometeologique-decadaire", "partner_id": partner_id})
     assert r.status_code == 201, r.text
     assert r.json()["partner_id"] == partner_id and r.json()["partner_name"] == "Reclim"
+    assert r.json()["title"].startswith("Bulletin spécifique Reclim")
 
 
 def test_bulletin_list_filters_by_partner(client, staff):
@@ -242,6 +243,7 @@ def test_ingest_with_partner_tags_the_bulletin(client, staff):
     assert doc["partner_id"] == partner_id
     bulletin = client.get(f"/bulletins/{doc['promoted_bulletin_id']}").json()
     assert bulletin["partner_id"] == partner_id and bulletin["partner_name"] == "Reclim"
+    assert bulletin["title"].startswith("Bulletin spécifique Reclim")
 
 
 def test_ingest_unknown_partner_rejected(client, staff):

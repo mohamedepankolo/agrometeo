@@ -19,7 +19,8 @@ from ..scraping import types as bulletin_types
 from ..scraping.errors import BulletinFormatError
 from ..schemas_content import BroadcastOut, BulletinList, BulletinOut, BulletinTypeOut, BulletinUpdate, ShareKit
 from ..seed import get_setting
-from .common import day_range, find_duplicate_bulletin, get_or_404, parse_fr_date, require_visible, status_filter
+from .common import (bulletin_display_label, day_range, find_duplicate_bulletin, get_or_404, parse_fr_date,
+                     require_visible, status_filter)
 
 router = APIRouter(prefix="/bulletins", tags=["Bulletins"])
 
@@ -140,9 +141,12 @@ def import_bulletin(background: BackgroundTasks, file: UploadFile = File(descrip
                             f"id={duplicate.id}.")
 
     # Même convention que external_documents.ingest_external_document : le libellé du type plutôt
-    # qu'un intitulé générique toujours "agrométéorologique", faux pour les 7 autres types manuels.
+    # qu'un intitulé générique toujours "agrométéorologique", faux pour les 7 autres types manuels ;
+    # le nom du partenaire plutôt que le libellé du type pour un bulletin "spécifique" (voir
+    # bulletin_display_label).
     info = bulletin_types.TYPES[bulletin_type]
-    bulletin.title = f"{info.label_fr} - {parsed['date_text']}" if parsed.get("date_text") else info.label_fr
+    label = bulletin_display_label(db, partner_id, info.label_fr)
+    bulletin.title = f"{label} - {parsed['date_text']}" if parsed.get("date_text") else label
     bulletin.media_status = MediaStatus.processing
     db.commit()
     background.add_task(media_jobs.run_bulletin_media, bulletin.id)

@@ -24,7 +24,7 @@ from ..scraping.errors import BulletinFormatError
 from ..scraping.pdf_text import extract_text as extract_raw_text
 from ..schemas_content import ExternalDocumentList, ExternalDocumentOut
 from ..seed import get_setting
-from .common import find_duplicate_bulletin, get_or_404, parse_fr_date
+from .common import bulletin_display_label, find_duplicate_bulletin, get_or_404, parse_fr_date
 
 router = APIRouter(prefix="/external-documents", tags=["Documents externes (scraper)"])
 
@@ -110,8 +110,11 @@ def ingest_external_document(
         # `title` (texte brut scrapé sur la page) peut être un nom de fichier ou une URL selon le
         # type -- jamais utilisé comme titre affiché : à défaut de `date_text`, on retombe sur le
         # libellé du type + `published_label` (ex. "N°31", déjà lisible, voir ExternalDocument).
+        # Pour un bulletin partenaire (ex. RECLIM), le libellé affiché est celui du partenaire, pas
+        # le libellé générique du type réutilisé en interne (voir bulletin_display_label).
+        label = bulletin_display_label(db, partner_id, info.label_fr)
         date_or_label = parsed.get("date_text") or published_label
-        bulletin_title = f"{info.label_fr} - {date_or_label}" if date_or_label else info.label_fr
+        bulletin_title = f"{label} - {date_or_label}" if date_or_label else label
         bulletin = Bulletin(title=bulletin_title, bulletin_type=source_type, partner_id=partner_id,
                             pdf_path=doc.pdf_path, parsed=parsed, date_text=parsed.get("date_text"),
                             issued_at=doc.issued_at, media_status=MediaStatus.processing,

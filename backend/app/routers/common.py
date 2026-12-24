@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import User
-from ..models_content import Bulletin, ContentStatus
+from ..models_content import Bulletin, ContentStatus, Partner
 from ..rbac import has_permission
 from ..scraping.types import equivalent_types
 
@@ -53,6 +53,20 @@ def find_duplicate_bulletin(db: Session, bulletin_type: str, partner_id: str | N
     if exclude_id:
         stmt = stmt.where(Bulletin.id != exclude_id)
     return db.scalar(stmt.order_by(Bulletin.created_at).limit(1))
+
+
+def bulletin_display_label(db: Session, partner_id: str | None, type_label_fr: str) -> str:
+    """Libellé utilisé pour le titre d'un bulletin (et donc pour les notifications push/e-mail/
+    WhatsApp, voir messages.py qui affiche `content.title`) : le nom du partenaire pour un bulletin
+    "spécifique" (ex. "Bulletin spécifique RECLIM"), sinon le libellé générique du type. Un bulletin
+    partenaire réutilise en interne le pipeline/type "bulletin-agrometeologique-decadaire" (voir
+    scraping/types.py), mais son libellé générique ("Bulletin agrométéo décadaire") n'a aucun sens
+    pour l'utilisateur final, qui doit voir qu'il s'agit d'un bulletin RECLIM."""
+    if partner_id:
+        partner = db.get(Partner, partner_id)
+        if partner is not None:
+            return f"Bulletin spécifique {partner.name}"
+    return type_label_fr
 
 
 def status_filter(user: User | None, wanted: str) -> ContentStatus | None:

@@ -83,6 +83,33 @@ def test_report_created_with_photos_and_voice_note(client, staff):
     assert r2.json()["voice_note_url"] is not None
 
 
+def test_new_report_notifies_agents_and_admins_by_email_not_the_reporter(client, staff):
+    agent, admin, observer = staff(Role.agent_anam), staff(Role.administrateur), staff(Role.observateur)
+    notifications.OUTBOX.clear()
+
+    assert _new_report(client, observer).status_code == 201
+    emails = {(m["channel"], m["to"]) for m in notifications.OUTBOX}
+    assert emails == {("email", "agent_anam@anam.bf"), ("email", "administrateur@anam.bf")}
+    sent = next(m for m in notifications.OUTBOX if m["to"] == "agent_anam@anam.bf")
+    assert sent["title"] == "ANAM - nouveau signalement" and "Kaya" in sent["message"]
+    assert "http" not in sent["message"]  # BACKOFFICE_BASE_URL non renseigné -- pas de lien cassé
+
+
+def test_new_report_notification_includes_backoffice_link_when_configured(client, staff):
+    from app.config import get_settings
+
+    settings = get_settings()
+    settings.backoffice_base_url = "https://backoffice.anam.bf"
+    try:
+        agent, observer = staff(Role.agent_anam), staff(Role.observateur)
+        notifications.OUTBOX.clear()
+        rid = _new_report(client, observer).json()["id"]
+        sent = next(m for m in notifications.OUTBOX if m["to"] == "agent_anam@anam.bf")
+        assert sent["message"].endswith(f"https://backoffice.anam.bf/signalements/{rid}")
+    finally:
+        settings.backoffice_base_url = ""
+
+
 def test_report_rejects_too_many_photos(client, staff):
     h = staff(Role.observateur)
     assert _new_report(client, h, photos=[PHOTO, PHOTO, PHOTO, PHOTO]).status_code == 422

@@ -14,7 +14,8 @@ def _code_for(channel):
 
 
 def _register_phone(client, phone="70123456", **extra):
-    return client.post("/auth/register", json={"method": "phone", "phone": phone, "password": PASSWORD, **extra})
+    return client.post("/auth/register", json={"method": "phone", "phone": phone, "password": PASSWORD,
+                                                "full_name": "Jean Test", **extra})
 
 
 # ------------------------------------------------------------ inscription
@@ -40,7 +41,7 @@ def test_register_by_phone_then_verify_then_login(client):
 
 def test_register_by_email_then_verify(client):
     r = client.post("/auth/register", json={"method": "email", "email": "Jean@Example.com", "password": PASSWORD,
-                                            "commune": "Kaya", "language": "mos"})
+                                            "full_name": "Jean Test", "commune": "Kaya", "language": "mos"})
     assert r.status_code == 201
     assert notifications.OUTBOX[-1]["channel"] == "email" and notifications.OUTBOX[-1]["to"] == "jean@example.com"
     assert client.post("/auth/verify", json={"identifier": "jean@example.com", "code": _last_code()}).status_code == 200
@@ -52,7 +53,7 @@ def test_register_by_email_then_verify(client):
 
 def test_register_by_both_then_verify_each_channel_independently(client):
     r = client.post("/auth/register", json={"method": "both", "phone": "70123456", "email": "jean@example.com",
-                                             "password": PASSWORD})
+                                             "password": PASSWORD, "full_name": "Jean Test"})
     assert r.status_code == 201
     assert r.json()["verification_channel"] == "both" and r.json()["status"] == "pending"
     assert {m["channel"] for m in notifications.OUTBOX} == {"sms", "email"}
@@ -72,7 +73,7 @@ def test_register_by_both_then_verify_each_channel_independently(client):
 
 def test_resend_code_works_for_unverified_second_channel_on_active_account(client):
     client.post("/auth/register", json={"method": "both", "phone": "70123456", "email": "jean@example.com",
-                                        "password": PASSWORD})
+                                        "password": PASSWORD, "full_name": "Jean Test"})
     client.post("/auth/verify", json={"identifier": "70123456", "code": _code_for("sms")})  # active via sms
 
     r = client.post("/auth/resend-code", json={"identifier": "jean@example.com"})
@@ -114,7 +115,8 @@ def test_add_email_after_registration(client, make_user, session):
 
 
 def test_local_account_needs_admin_validation(client, make_user, session):
-    r = client.post("/auth/register", json={"method": "local", "username": "Agent_Kaya", "password": PASSWORD})
+    r = client.post("/auth/register", json={"method": "local", "username": "Agent_Kaya", "password": PASSWORD,
+                                             "full_name": "Agent Kaya"})
     assert r.status_code == 201 and r.json()["verification_required"] is False
     assert client.post("/auth/login", json={"identifier": "agent_kaya", "password": PASSWORD}).status_code == 403
 
@@ -133,6 +135,9 @@ def test_duplicate_and_invalid_registration(client):
     assert client.post("/auth/register", json={"method": "phone", "phone": "70000000", "password": "court"}).status_code == 422
     assert client.post("/auth/register", json={"method": "email", "password": PASSWORD}).status_code == 422
     assert _register_phone(client, phone="70999999", commune="Paris").status_code == 422
+    # full_name obligatoire (au moins un nom/prénom) : absent ou vide après suppression des espaces.
+    assert client.post("/auth/register", json={"method": "phone", "phone": "70888888", "password": PASSWORD}).status_code == 422
+    assert _register_phone(client, phone="70777777", full_name="   ").status_code == 422
 
 
 def test_register_cannot_choose_role(client):

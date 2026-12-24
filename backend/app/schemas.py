@@ -6,14 +6,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from .identifiers import is_valid_username, normalize_phone
-from .models import COMMUNES, Channel, Language, Role, UserStatus
+from .models import Channel, Language, Role, UserStatus
+from .seed import all_commune_names
 
 Password = Field(min_length=8, max_length=128)
 
 
 def _check_commune(v: str | None) -> str | None:
-    if v is not None and v not in COMMUNES:
-        raise ValueError(f"Commune inconnue. Valeurs possibles : {', '.join(COMMUNES)}")
+    if v is not None and v not in all_commune_names():
+        raise ValueError("Commune inconnue (voir GET /config pour la liste des 351 communes valides).")
     return v
 
 
@@ -52,11 +53,19 @@ class _Identity(BaseModel):
 class RegisterRequest(_Identity):
     method: Literal["phone", "email", "both", "local"]
     password: str = Password
-    full_name: str | None = Field(default=None, max_length=120)
+    full_name: str = Field(min_length=1, max_length=120, description="Au moins un nom/prénom -- obligatoire.")
     commune: str | None = None
     language: Language = Language.fr
 
     _commune = field_validator("commune")(_check_commune)
+
+    @field_validator("full_name")
+    @classmethod
+    def _full_name(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("Le nom (full_name) est obligatoire.")
+        return v
 
     @model_validator(mode="after")
     def _required_field(self):
@@ -163,6 +172,18 @@ class ProfileUpdate(BaseModel):
     notification_channels: list[Channel] | None = None
 
     _commune = field_validator("commune")(_check_commune)
+
+
+class LocationIn(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class LocationSuggestionOut(BaseModel):
+    detected_commune: str
+    current_commune: str | None
+    suggested: bool = Field(description="True si une notification push vient d'être envoyée pour "
+                                        "proposer ce changement de commune (voir POST /me/location).")
 
 
 class PasswordChange(BaseModel):

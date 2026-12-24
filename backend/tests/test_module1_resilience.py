@@ -133,6 +133,7 @@ def test_local_only_mode_refuses_to_fall_back(french_tts, monkeypatch):
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(600)  # 1er lancement : téléchargement du modèle (~300 Mo) + inférence CPU
 def test_real_local_model_translates_a_bulletin_sentence(french_tts, monkeypatch):
     """Utilise le vrai modèle (téléchargé une fois) ; ignoré s'il n'est pas installé."""
     monkeypatch.setenv("TRANSLATION_BACKEND", "local")

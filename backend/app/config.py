@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     public_base_url: str = ""  # ex. https://api.anam.bf ; vide = URLs relatives (/media/...)
     max_upload_mb: int = 25
 
+    # Back-office (application séparée, pas dans ce dépôt) : sert à construire le lien inclus dans le
+    # mail envoyé aux agents/administrateurs à la création d'un signalement (voir services.py
+    # notify_staff_new_report). Vide par défaut -- le mail est alors envoyé sans lien plutôt qu'avec
+    # un lien cassé, le temps que l'URL réelle du back-office soit connue.
+    backoffice_base_url: str = ""
+
     # Chaîne audio/vidéo du Module 1
     module1_dir: str = "../module1"
     citadel_translate_url: str = ""

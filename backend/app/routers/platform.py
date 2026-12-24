@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .. import storage
 from ..config import get_settings
 from ..db import get_db
-from ..models import COMMUNES, User
+from ..models import User
 from ..models_content import Alert, Bulletin, ContentStatus, DeviceToken, ExternalDocument, Partner, Report, UsageEvent
 from ..rbac import (
     PERMISSION_LABELS,
@@ -21,7 +21,7 @@ from ..rbac import (
     has_permission,
 )
 from ..schemas_content import ConfigOut, DeviceRegister, DeviceUnregister, RolesOut, UsageEventIn
-from ..seed import get_setting
+from ..seed import all_commune_names, get_setting
 
 router = APIRouter(tags=["Plateforme"])
 
@@ -41,7 +41,7 @@ def public_config(db: Session = Depends(get_db)):
         "platform_name": get_setting(db, "platform.name"),
         "default_language": get_setting(db, "platform.default_language"),
         "languages": LANGUAGES,
-        "communes": COMMUNES,
+        "communes": sorted(all_commune_names()),
         "alert_levels": ALERT_LEVELS,
         "notification_channels": ["push", "sms", "email"],
         "source_citation": get_setting(db, "platform.source_citation"),

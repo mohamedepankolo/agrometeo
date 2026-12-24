@@ -152,7 +152,9 @@ def page_auth():
         else:
             body["username"] = st.text_input("Identifiant", "agent_test")
         body["password"] = st.text_input("Mot de passe (8 caractères min.)", "MotDePasse1", type="password", key="reg_pw")
-        commune = st.selectbox("Commune", [""] + ["Kaya", "Ziniaré", "Zitenga", "Absouya", "Korsimoro"])
+        body["full_name"] = st.text_input("Nom complet (obligatoire)", "Test Utilisateur")
+        communes = result(api("GET", "/config")) or {}
+        commune = st.selectbox("Commune", [""] + communes.get("communes", []))
         body["language"] = st.selectbox("Langue", list(LANGS), format_func=LANGS.get)
         if commune:
             body["commune"] = commune

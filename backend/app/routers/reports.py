@@ -109,6 +109,7 @@ def create_report(
         raise
     r.photos, r.voice_note_path = photo_paths, voice_path
     db.commit()
+    services.notify_staff_new_report(db, r)
     return report_out(db, r)
 
 

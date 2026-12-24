@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from datetime import timedelta
 
 from fastapi import HTTPException, Request, status
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
+from . import storage
 from .config import get_settings
 from .identifiers import classify_identifier
-from .models import PasswordResetCode, RefreshSession, TwoFactorCode, User, VerificationCode, utcnow
+from .models import PasswordResetCode, RefreshSession, Role, TwoFactorCode, User, UserStatus, VerificationCode, utcnow
+from .models_content import Advisory, Alert, Broadcast, Bulletin, Delivery, DeviceToken, ForecastRun, Report, UsageEvent
 from .notifications import (
     send_account_credentials,
+    send_new_report_notification,
     send_password_reset_code,
     send_report_reviewed,
     send_two_factor_code,
@@ -199,6 +203,40 @@ def revoke_all_sessions(db: Session, user_id: str) -> None:
     db.execute(update(RefreshSession).where(RefreshSession.user_id == user_id).values(revoked=True))
 
 
+def delete_user(db: Session, user: User) -> None:
+    """Supprime définitivement le compte (voir DELETE /admin/users/{id}) : ses données personnelles
+    (signalements créés, fichiers compris, jetons d'appareil, codes de vérification/sessions) sont
+    supprimées avec lui ; le contenu officiel dont il n'est que l'auteur (alertes, bulletins, avis,
+    diffusions, runs de prévision) est conservé mais anonymisé (`created_by` -> null), de même pour
+    les signalements d'autrui qu'il a seulement relus (`reviewed_by_id` -> null) et les statistiques
+    d'usage (`UsageEvent.user_id` -> null) -- décisions confirmées avec l'ANAM."""
+    if user.avatar_path:
+        storage.absolute(user.avatar_path).unlink(missing_ok=True)
+
+    # delete(Report) en SQL direct, pas db.delete(report) -- sans relationship() déclarée nulle part
+    # dans ce projet (voir models.py/models_content.py), l'ordre de flush entre deux suppressions
+    # d'objets ORM indépendants (Report puis User) n'est pas garanti et peut violer la contrainte de
+    # clé étrangère si le flush de l'utilisateur part avant celui du signalement.
+    for report_id in db.scalars(select(Report.id).where(Report.created_by_id == user.id)):
+        shutil.rmtree(storage.content_dir("reports", report_id), ignore_errors=True)
+    db.execute(delete(Report).where(Report.created_by_id == user.id))
+    db.execute(update(Report).where(Report.reviewed_by_id == user.id).values(reviewed_by_id=None))
+
+    db.execute(delete(DeviceToken).where(DeviceToken.user_id == user.id))
+    db.execute(delete(VerificationCode).where(VerificationCode.user_id == user.id))
+    db.execute(delete(TwoFactorCode).where(TwoFactorCode.user_id == user.id))
+    db.execute(delete(PasswordResetCode).where(PasswordResetCode.user_id == user.id))
+    db.execute(delete(RefreshSession).where(RefreshSession.user_id == user.id))
+
+    for model in (Alert, Bulletin, Advisory, Broadcast, ForecastRun):
+        db.execute(update(model).where(model.created_by == user.id).values(created_by=None))
+    db.execute(update(Delivery).where(Delivery.user_id == user.id).values(user_id=None))
+    db.execute(update(UsageEvent).where(UsageEvent.user_id == user.id).values(user_id=None))
+
+    db.delete(user)
+    db.commit()
+
+
 def default_channels(phone: str | None, email: str | None) -> list[str]:
     channels = ["push"]
     if phone:
@@ -236,3 +274,22 @@ def notify_report_author(user: User, message: str) -> None:
         send_report_reviewed(channel, to, message)
     except Exception:
         audit.exception("échec de notification de signalement (%s) user=%s", channel, user.id)
+
+
+def notify_staff_new_report(db: Session, report: Report) -> None:
+    """Prévient par e-mail tous les agents et administrateurs actifs (avec e-mail vérifié) qu'un
+    nouveau signalement vient d'arriver -- toujours par e-mail, indépendamment des canaux choisis par
+    le destinataire (il ne s'agit pas d'une préférence de diffusion de contenu mais d'une alerte
+    opérationnelle interne). Jamais bloquant : un envoi manqué pour un destinataire ne doit ni faire
+    échouer la création du signalement ni empêcher les autres destinataires d'être prévenus."""
+    s = get_settings()
+    link = f"{s.backoffice_base_url.rstrip('/')}/signalements/{report.id}" if s.backoffice_base_url else None
+    summary = f"{report.type.value} ({report.severity.value}) - {report.commune}"
+    staff = db.scalars(select(User).where(User.role.in_((Role.agent_anam, Role.administrateur)),
+                                          User.status == UserStatus.active, User.email.is_not(None),
+                                          User.email_verified.is_(True)))
+    for user in staff:
+        try:
+            send_new_report_notification(user.email, summary, link)
+        except Exception:
+            audit.exception("échec de notification de nouveau signalement user=%s", user.id)

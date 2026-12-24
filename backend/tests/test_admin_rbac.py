@@ -1,4 +1,5 @@
 import pyotp
+from sqlalchemy import func, select
 
 from app import notifications
 from app.models import Role
@@ -132,3 +133,55 @@ def test_user_list_filters_and_commune_stats(client, make_user, session):
 
     stats = {s["commune"]: s["users"] for s in client.get("/admin/stats/communes", headers=h).json()}
     assert stats["Kaya"] == 2 and stats["Ziniaré"] == 1 and stats["Non renseignée"] == 2  # admin + n1
+
+
+def test_delete_user_is_blocked_for_self_and_non_admin(client, make_user, session):
+    admin = make_user(Role.administrateur, email="admin@anam.bf")
+    victim = make_user(email="a@anam.bf")
+    h_admin, h_victim = session.headers("admin@anam.bf"), session.headers("a@anam.bf")
+
+    assert client.delete(f"/admin/users/{admin.id}", headers=h_admin).status_code == 400
+    assert client.delete(f"/admin/users/{victim.id}", headers=h_victim).status_code == 403
+    assert client.delete("/admin/users/inexistant", headers=h_admin).status_code == 404
+
+
+def test_delete_user_removes_the_account(client, make_user, session):
+    make_user(Role.administrateur, email="admin@anam.bf")
+    victim = make_user(email="a@anam.bf")
+    h = session.headers("admin@anam.bf")
+
+    assert client.delete(f"/admin/users/{victim.id}", headers=h).status_code == 204
+    assert client.get(f"/admin/users/{victim.id}", headers=h).status_code == 404
+
+
+def test_delete_user_removes_own_reports_but_anonymizes_content_he_only_reviewed_or_authored(client, make_user, session, db):
+    from app.models_content import Alert, AlertType, Report
+
+    admin = make_user(Role.administrateur, email="admin@anam.bf")
+    agent = make_user(Role.agent_anam, email="agent@anam.bf")
+    observer = make_user(Role.observateur, email="observateur@anam.bf")
+    h = session.headers("admin@anam.bf")
+
+    r = client.post("/reports", headers=session.headers("observateur@anam.bf"),
+                    data={"type": "flood", "severity": "moderate", "commune": "Kaya", "description": "Route sous les eaux."})
+    assert r.status_code == 201, r.text
+    report_id = r.json()["id"]
+    assert client.post(f"/reports/{report_id}/review", headers=session.headers("agent@anam.bf"),
+                       json={"status": "en_cours"}).status_code == 200
+
+    alert_type = db.scalar(select(AlertType))
+    alert = Alert(alert_type_id=alert_type.id, level="jaune", title="Test", raw_text="...", created_by=agent.id)
+    db.add(alert)
+    db.commit()
+    alert_id = alert.id
+
+    # Suppression de l'auteur du signalement : le signalement disparaît avec lui.
+    assert client.delete(f"/admin/users/{observer.id}", headers=h).status_code == 204
+    assert client.get(f"/reports/{report_id}", headers=h).status_code == 404
+    assert db.scalar(select(func.count()).select_from(Report)) == 0
+
+    # Suppression de l'agent : signalement déjà supprimé (peu importe), mais l'alerte qu'il a créée
+    # survit, anonymisée (plus d'auteur).
+    assert client.delete(f"/admin/users/{agent.id}", headers=h).status_code == 204
+    db.expire_all()
+    assert db.get(Alert, alert_id).created_by is None

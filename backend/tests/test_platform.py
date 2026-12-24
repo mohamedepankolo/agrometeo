@@ -46,6 +46,51 @@ def test_device_registration(client, make_user, session, db):
     assert db.scalars(select(DeviceToken)).all() == []
 
 
+def test_config_lists_all_351_communes_not_just_the_5_pilots(client):
+    communes = client.get("/config").json()["communes"]
+    assert len(communes) == 351
+    assert "Ouagadougou" in communes and "Kaya" in communes  # pilote ET non-pilote
+
+
+def test_register_accepts_a_non_pilot_commune(client):
+    r = client.post("/auth/register", json={"method": "email", "email": "non-pilote@x.bf", "password": PASSWORD,
+                                             "full_name": "Non Pilote", "commune": "Ouagadougou"})
+    assert r.status_code == 201, r.text
+    assert client.post("/auth/register", json={"method": "email", "email": "faux@x.bf", "password": PASSWORD,
+                                                "full_name": "Test", "commune": "Pas une commune"}).status_code == 422
+
+
+def test_location_suggests_commune_once_then_resets_on_return(client, make_user, session, db):
+    make_user(email="loc@x.bf", commune="Kaya")
+    h = session.headers("loc@x.bf")
+    notifications.OUTBOX.clear()  # bruit du login (2FA éventuelle)
+    assert client.post("/me/devices", headers=h, json={"token": "fcm-loc-token-123", "platform": "android"}).status_code == 204
+
+    # Ouagadougou : commune différente de celle enregistrée (Kaya) -> suggestion + push.
+    ouaga = {"latitude": 12.368327, "longitude": -1.528654}
+    r = client.post("/me/location", headers=h, json=ouaga)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body == {"detected_commune": "Ouagadougou", "current_commune": "Kaya", "suggested": True}
+    assert any(m["channel"] == "push" and m["to"] == "fcm-loc-token-123" for m in notifications.OUTBOX)
+
+    # Même position : déjà proposée, pas de nouvelle notification (anti-spam).
+    notifications.OUTBOX.clear()
+    r = client.post("/me/location", headers=h, json=ouaga)
+    assert r.json()["suggested"] is False
+    assert notifications.OUTBOX == []
+
+    # Retour à Kaya (commune enregistrée) : remet l'état à zéro, pas de suggestion.
+    kaya = {"latitude": 13.090765, "longitude": -1.091126}
+    r = client.post("/me/location", headers=h, json=kaya)
+    assert r.json() == {"detected_commune": "Kaya", "current_commune": "Kaya", "suggested": False}
+
+    # Un nouvel écart (Ouagadougou à nouveau) redéclenche bien une proposition.
+    notifications.OUTBOX.clear()
+    r = client.post("/me/location", headers=h, json=ouaga)
+    assert r.json()["suggested"] is True
+
+
 def test_usage_events_feed_the_dashboard(client, staff, make_user):
     make_user(email="k@x.bf", commune="Kaya")
     make_user(email="p@x.bf", commune="Kaya", status=UserStatus.pending)
@@ -95,7 +140,7 @@ def test_dev_tools_require_auth(client):
 
 def test_dev_tools_verification_code_and_db_explorer(client, make_user, staff):
     headers = staff()
-    client.post("/auth/register", json={"method": "phone", "phone": "70123456", "password": PASSWORD})
+    client.post("/auth/register", json={"method": "phone", "phone": "70123456", "password": PASSWORD, "full_name": "Test"})
     code = client.get("/dev/verification-code", params={"identifier": "70123456"}, headers=headers).json()["code"]
     assert client.post("/auth/verify", json={"identifier": "70123456", "code": code}).status_code == 200
     assert client.get("/dev/verification-code", params={"identifier": "79999999"}, headers=headers).status_code == 404

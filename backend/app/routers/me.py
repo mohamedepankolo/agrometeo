@@ -1,15 +1,27 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .. import services, storage
+from .. import notifications, services, storage
 from ..config import get_settings
 from ..db import get_db
+from ..geolocation import find_commune_for_point
 from ..models import User, VerificationCode, utcnow
+from ..models_content import DeviceToken
 from ..rbac import get_current_user
-from ..schemas import EmailAdd, MessageResponse, PasswordChange, PhoneAdd, ProfileUpdate, UserOut, VerifyContactRequest
+from ..schemas import (
+    EmailAdd,
+    LocationIn,
+    LocationSuggestionOut,
+    MessageResponse,
+    PasswordChange,
+    PhoneAdd,
+    ProfileUpdate,
+    UserOut,
+    VerifyContactRequest,
+)
 from ..security import codes_match, hash_password, verify_password
 
 router = APIRouter(prefix="/me", tags=["Profil"])
@@ -36,6 +48,40 @@ def update_me(body: ProfileUpdate, user: User = Depends(get_current_user), db: S
         setattr(user, field, value)
     db.commit()
     return user
+
+
+@router.post("/location", response_model=LocationSuggestionOut)
+def report_location(body: LocationIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """À appeler par l'application (avec l'accord de l'utilisateur pour la localisation) pour
+    détecter sa commune actuelle. Ne change jamais `commune` automatiquement : si elle diffère de
+    celle enregistrée, une notification push est envoyée pour proposer le changement (confirmé par
+    l'utilisateur via PATCH /me) -- une seule fois par commune détectée tant qu'elle ne change pas,
+    pour ne pas notifier à chaque appel si l'utilisateur reste en bordure de commune ou voyage."""
+    zone = find_commune_for_point(db, body.latitude, body.longitude)
+    if zone is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Aucune commune de référence trouvée.")
+
+    if zone.name == user.commune:
+        if user.last_suggested_commune is not None:
+            user.last_suggested_commune = None
+            db.commit()
+        return LocationSuggestionOut(detected_commune=zone.name, current_commune=user.commune, suggested=False)
+
+    if zone.name == user.last_suggested_commune:
+        return LocationSuggestionOut(detected_commune=zone.name, current_commune=user.commune, suggested=False)
+
+    user.last_suggested_commune = zone.name
+    db.commit()
+    sent = False
+    if "push" in (user.notification_channels or []):
+        for token in db.scalars(select(DeviceToken.token).where(DeviceToken.user_id == user.id)):
+            try:
+                notifications.send_commune_suggestion(token, zone.name)
+                sent = True
+            except notifications.InvalidRecipient:
+                db.execute(delete(DeviceToken).where(DeviceToken.token == token))
+                db.commit()
+    return LocationSuggestionOut(detected_commune=zone.name, current_commune=user.commune, suggested=sent)
 
 
 @router.post("/avatar", response_model=UserOut)

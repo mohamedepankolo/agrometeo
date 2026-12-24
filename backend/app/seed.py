@@ -41,6 +41,14 @@ def _load_all_communes() -> list[dict]:
         row["name"] = _NAME_ALIASES.get(row["name"], row["name"])
     return rows
 
+
+@lru_cache(maxsize=1)
+def all_commune_names() -> frozenset[str]:
+    """Les 351 communes officielles (pas seulement les 5 pilotes de `COMMUNES`) -- utilisé pour
+    valider `commune` à l'inscription/profil/signalement et pour peupler le sélecteur de l'app
+    (voir GET /config), depuis que l'ANAM a décidé d'étendre la couverture aux 351 communes."""
+    return frozenset(row["name"] for row in _load_all_communes())
+
 ALERT_TYPES = [
     ("orages", "Orages", "Thunderstorms"),
     ("fortes_pluies", "Fortes pluies", "Heavy rain"),

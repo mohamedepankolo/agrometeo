@@ -210,3 +210,24 @@ def send_account_credentials(channel: str, to: str, identifier: str, password: s
 
 def send_report_reviewed(channel: str, to: str, message: str) -> None:
     get_sender(channel).send(to, message, title="ANAM - votre signalement")
+
+
+def send_new_report_notification(to: str, summary: str, link: str | None) -> None:
+    """`to` : e-mail d'un agent/administrateur -- prévient qu'un nouveau signalement vient d'arriver
+    (voir services.notify_staff_new_report, appelé par POST /reports)."""
+    body = f"ANAM : nouveau signalement ({summary})."
+    if link:
+        body += f" Consultez-le dans le back-office : {link}"
+    else:
+        body += " Consultez-le dans le back-office."
+    get_sender("email").send(to, body, title="ANAM - nouveau signalement")
+
+
+def send_commune_suggestion(to: str, commune: str) -> None:
+    """`to` : jeton FCM d'un appareil (voir POST /me/location) -- appel direct, un jeton à la fois,
+    pas via le système Broadcast/Delivery (app/diffusion.py), conçu pour une campagne vers de
+    nombreux utilisateurs plutôt qu'un envoi individuel déclenché par l'utilisateur lui-même."""
+    get_sender("push").send(
+        to, f"Vous semblez vous trouver dans la commune de {commune}. Voulez-vous mettre à jour "
+            "votre commune dans l'application ?", title="ANAM - changement de commune ?",
+        data={"type": "commune_suggestion", "commune": commune})

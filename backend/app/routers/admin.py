@@ -117,6 +117,18 @@ def disable_user(user_id: str, admin: User = Depends(require_permission("users:m
     return user
 
 
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_user(user_id: str, admin: User = Depends(require_permission("users:manage")), db: Session = Depends(get_db)):
+    """Supprime définitivement le compte (voir services.delete_user pour le détail de ce qui est
+    supprimé vs. anonymisé). Irréversible -- contrairement à /disable, il n'y a pas de réactivation
+    possible après coup."""
+    if user_id == admin.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Vous ne pouvez pas supprimer votre propre compte.")
+    user = _get_user(db, user_id)
+    services.delete_user(db, user)
+    audit.info("compte supprimé user=%s par admin=%s", user_id, admin.id)
+
+
 @router.post("/users/{user_id}/reset-2fa", response_model=MessageResponse)
 def reset_two_factor(user_id: str, admin: User = Depends(require_permission("users:manage")), db: Session = Depends(get_db)):
     """Réinitialise la 2FA (téléphone perdu) : l'utilisateur devra la reconfigurer à sa prochaine connexion."""

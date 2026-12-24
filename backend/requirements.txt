@@ -41,6 +41,7 @@ openpyxl>=3.1
 
 # Tests
 pytest>=8
+pytest-timeout>=2.3  # tue un test bloqué au lieu de laisser la suite tourner indéfiniment sans qu'on le sache (voir pytest.ini)
 
 # PostgreSQL (production) : décommenter, ou installer à part
 # psycopg[binary]>=3.2

@@ -78,6 +78,11 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
 
     commune: Mapped[str | None] = mapped_column(String(40))
+    # Dernière commune détectée par géolocalisation déjà proposée (notification envoyée) à cet
+    # utilisateur, qu'il l'ait acceptée ou non -- évite de le notifier à nouveau tant qu'il reste
+    # détecté dans cette même commune (voir POST /me/location). Remis à `None` quand la position
+    # détectée correspond de nouveau à `commune`.
+    last_suggested_commune: Mapped[str | None] = mapped_column(String(40))
     language: Mapped[Language] = mapped_column(_enum(Language), default=Language.fr)
     notification_channels: Mapped[list] = mapped_column(JSON, default=list)
 

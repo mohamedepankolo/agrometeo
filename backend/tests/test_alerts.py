@@ -44,7 +44,9 @@ def test_seeded_reference_data(client):
     assert len(client.get("/prevention-messages", params={"alert_type_code": "orages"}).json()) == 2
     cfg = client.get("/config").json()
     assert [lvl["code"] for lvl in cfg["alert_levels"]] == ["vert", "jaune", "orange", "rouge"]
-    assert cfg["communes"] == ["Kaya", "Ziniaré", "Zitenga", "Absouya", "Korsimoro"]
+    # Les 351 communes officielles (pas seulement les 5 pilotes) : voir seed.all_commune_names.
+    assert len(cfg["communes"]) == 351
+    assert {"Kaya", "Ziniaré", "Zitenga", "Absouya", "Korsimoro"} <= set(cfg["communes"])
 
 
 # ------------------------------------------------------------ cycle de vie complet

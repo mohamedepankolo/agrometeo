@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ..models import User
 from ..models_content import Bulletin, ContentStatus
 from ..rbac import has_permission
+from ..scraping.types import equivalent_types
 
 T = TypeVar("T")
 
@@ -37,15 +38,18 @@ def get_or_404(db: Session, model: type[T], obj_id: str, label: str = "Ressource
     return obj
 
 
-def find_duplicate_bulletin(db: Session, bulletin_type: str, partner_id: str | None, date_text: str | None,
+def find_duplicate_bulletin(db: Session, bulletin_type: str, partner_id: str | None, issued_at: datetime | None,
                             exclude_id: str | None = None) -> Bulletin | None:
-    """Bulletin déjà existant pour le même type/partenaire/date -- même contenu arrivé par un autre
-    canal (scraper web, dossier local partagé sur CITADEL, upload manuel au back-office). `None` si
-    `date_text` est vide (pas de clé fiable pour comparer) ou si aucun doublon trouvé."""
-    if not date_text:
+    """Bulletin déjà existant pour le même type (ou type équivalent, voir
+    scraping.types.EQUIVALENT_TYPE_GROUPS)/partenaire/date -- même contenu arrivé par un autre canal
+    (scraper web, dossier local partagé sur CITADEL, upload manuel au back-office). Comparaison sur
+    `issued_at` (date réellement extraite), pas sur `date_text` (texte brut, dont le format diffère
+    entre les parseurs d'un même groupe équivalent). `None` si `issued_at` est vide (pas de clé
+    fiable pour comparer) ou si aucun doublon trouvé."""
+    if not issued_at:
         return None
-    stmt = select(Bulletin).where(Bulletin.bulletin_type == bulletin_type, Bulletin.partner_id == partner_id,
-                                  Bulletin.date_text == date_text)
+    stmt = select(Bulletin).where(Bulletin.bulletin_type.in_(equivalent_types(bulletin_type)),
+                                  Bulletin.partner_id == partner_id, Bulletin.issued_at == issued_at)
     if exclude_id:
         stmt = stmt.where(Bulletin.id != exclude_id)
     return db.scalar(stmt.order_by(Bulletin.created_at).limit(1))

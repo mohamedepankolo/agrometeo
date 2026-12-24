@@ -59,6 +59,24 @@ MANUAL_TYPES = ("bulletin-quotidien", "bulletin-agrometeologique-decadaire",
 DEFAULT_TYPE = "bulletin-quotidien"
 DECADAIRE_TYPE = "bulletin-agrometeologique-decadaire"  # seul type qui garde le pipeline riche existant
 
+# Groupes de types qui désignent en réalité le même document ANAM, simplement étiqueté différemment
+# selon le canal de dépôt -- ex. le bulletin décadaire déposé dans le dossier local partagé CITADEL
+# (bulletin_agrometeorologique_decadaire_BAD) a un format réel qui correspond au parseur médias
+# (agro_medias), pas au parseur décadaire du site web, donc ne peut pas porter le même slug -- mais
+# c'est bien la même publication. Utilisé par le garde-fou anti-doublon (voir
+# backend/app/routers/common.py find_duplicate_bulletin) pour les reconnaître comme équivalents
+# malgré l'étiquette différente.
+EQUIVALENT_TYPE_GROUPS: list[frozenset[str]] = [
+    frozenset({"bulletin-agrometeologique-decadaire", "bulletin-agrometeo-pour-les-medias"}),
+]
+
+
+def equivalent_types(slug: str) -> frozenset[str]:
+    for group in EQUIVALENT_TYPE_GROUPS:
+        if slug in group:
+            return group
+    return frozenset({slug})
+
 # Parseurs "parlables" pas encore écrits (pas de PDF échantillon analysé) : la ligne existe dans
 # TYPES pour que le scraper puisse déjà découvrir et stocker le PDF + texte brut, mais `parse()`
 # lève NotImplementedError tant que la structure réelle n'a pas été vérifiée sur plusieurs exemples.

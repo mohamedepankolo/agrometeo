@@ -61,11 +61,11 @@ def test_bulletin_latest_is_the_most_recent_by_issue_date(client, staff):
     from app.models_content import Bulletin
 
     old = _import(client, staff).json()["id"]
-    # `old` et `new` viennent du même PDF (même date_text) : sans ce changement, le garde-fou
-    # anti-doublon (même type/partenaire/date) refuserait la création de `new` -- on distingue donc
-    # `old` avant de créer `new`, puis on force les deux `issued_at` pour simuler 2 vraies dates.
+    # `old` et `new` viennent du même PDF (même issued_at) : sans ce changement, le garde-fou
+    # anti-doublon (même type/partenaire/date) refuserait la création de `new` -- on fixe donc
+    # `old.issued_at` à sa valeur finale avant de créer `new`.
     s = dbmod.new_session()
-    s.get(Bulletin, old).date_text = "ancien (test)"
+    s.get(Bulletin, old).issued_at = datetime(2026, 9, 1)
     s.commit()
     s.close()
 
@@ -73,7 +73,6 @@ def test_bulletin_latest_is_the_most_recent_by_issue_date(client, staff):
     media_jobs.wait_idle()  # publish refuse (409) tant que la génération est "processing"
 
     s = dbmod.new_session()
-    s.get(Bulletin, old).issued_at = datetime(2026, 9, 1)
     s.get(Bulletin, new).issued_at = datetime(2026, 9, 20)
     s.commit()
     s.close()
@@ -91,7 +90,7 @@ def test_bulletin_list_filters_by_date(client, staff):
     # Même remarque que test_bulletin_latest_is_the_most_recent_by_issue_date : `old`/`new` viennent
     # du même PDF, à distinguer avant de créer `new` pour ne pas déclencher le garde-fou anti-doublon.
     s = dbmod.new_session()
-    s.get(Bulletin, old).date_text = "ancien (test)"
+    s.get(Bulletin, old).issued_at = datetime(2026, 9, 1, 12)
     s.commit()
     s.close()
 
@@ -99,7 +98,6 @@ def test_bulletin_list_filters_by_date(client, staff):
     media_jobs.wait_idle()  # publish refuse (409) tant que la génération est "processing"
 
     s = dbmod.new_session()
-    s.get(Bulletin, old).issued_at = datetime(2026, 9, 1, 12)
     s.get(Bulletin, new).issued_at = datetime(2026, 9, 20, 12)
     s.commit()
     s.close()

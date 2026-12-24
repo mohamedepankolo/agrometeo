@@ -126,7 +126,7 @@ def import_bulletin(background: BackgroundTasks, file: UploadFile = File(descrip
 
     # Même contenu déjà arrivé par un autre canal (scraper web, dossier local partagé sur CITADEL) :
     # on refuse l'import plutôt que de publier un doublon.
-    duplicate = find_duplicate_bulletin(db, bulletin_type, partner_id, bulletin.date_text, exclude_id=bulletin.id)
+    duplicate = find_duplicate_bulletin(db, bulletin_type, partner_id, bulletin.issued_at, exclude_id=bulletin.id)
     if duplicate is not None:
         db.rollback()
         shutil.rmtree(pdf_dir, ignore_errors=True)

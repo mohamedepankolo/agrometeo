@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import media_jobs, storage
+from .. import diffusion, media_jobs, storage
 from ..content_views import external_document_out
 from ..db import get_db
 from ..models import User, utcnow
@@ -23,6 +23,7 @@ from ..scraping import types as bulletin_types
 from ..scraping.errors import BulletinFormatError
 from ..scraping.pdf_text import extract_text as extract_raw_text
 from ..schemas_content import ExternalDocumentList, ExternalDocumentOut
+from ..seed import get_setting
 from .common import find_duplicate_bulletin, get_or_404, parse_fr_date
 
 router = APIRouter(prefix="/external-documents", tags=["Documents externes (scraper)"])
@@ -91,7 +92,7 @@ def ingest_external_document(
         # CITADEL, upload manuel au back-office) : on garde le bulletin existant plutôt que d'en
         # publier un doublon -- ce document reste tracé (texte/PDF conservés) mais pointe vers le
         # bulletin déjà là au lieu d'en créer un nouveau.
-        duplicate = find_duplicate_bulletin(db, source_type, None, parsed.get("date_text"))
+        duplicate = find_duplicate_bulletin(db, source_type, None, doc.issued_at)
         if duplicate is not None:
             doc.promoted_bulletin_id = duplicate.id
             doc.status = ExternalDocumentStatus.promoted
@@ -114,6 +115,12 @@ def ingest_external_document(
         doc.status = ExternalDocumentStatus.promoted
         db.commit()
         background.add_task(media_jobs.run_bulletin_media, bulletin.id)
+        # Même diffusion qu'une publication manuelle au back-office (voir publish_bulletin) : push/
+        # email/WhatsApp selon `diffusion.auto_broadcast`/`diffusion.channels` -- pas de SMS pour les
+        # bulletins (réservé aux alertes, payant), ni manuellement ni ici.
+        if bool((get_setting(db, "diffusion.auto_broadcast") or {}).get("bulletin")):
+            row = diffusion.create_broadcast(db, "bulletin", bulletin.id, user.id, "auto")
+            background.add_task(diffusion.run_broadcast, row.id)
     else:
         db.commit()
 

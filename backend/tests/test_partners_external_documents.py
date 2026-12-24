@@ -1,7 +1,10 @@
+from datetime import datetime
+
 from sqlalchemy import select
 
 from app import media_jobs
-from app.models_content import Zone
+from app.models_content import Bulletin, Zone
+from app.routers.common import find_duplicate_bulletin
 from conftest import SAMPLES
 
 DECADAIRE_PDF = (SAMPLES / "Bulletin_today.pdf").read_bytes()
@@ -173,6 +176,21 @@ def test_ingest_speakable_type_promotes_a_bulletin(client, staff):
     assert bulletin["partner_id"] is None
 
 
+def test_ingest_speakable_type_triggers_broadcast_like_manual_publish(client, staff):
+    """Même diffusion (push/email/WhatsApp, selon `diffusion.auto_broadcast`/`diffusion.channels`)
+    qu'un bulletin publié manuellement au back-office avec `broadcast=True` -- voir publish_bulletin
+    dans app/routers/bulletins.py. Pas de SMS pour les bulletins (réservé aux alertes, payant)."""
+    r = _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF)
+    assert r.status_code == 201, r.text
+    bulletin_id = r.json()["promoted_bulletin_id"]
+
+    broadcasts = client.get("/backoffice/broadcasts", headers=staff(),
+                            params={"content_type": "bulletin", "content_id": bulletin_id}).json()
+    assert broadcasts["total"] == 1
+    b = broadcasts["items"][0]
+    assert b["trigger"] == "auto" and b["status"] == "done"
+
+
 def test_ingest_dedup_by_source_url(client, staff):
     url = "https://meteoburkina.bf/produits/bulletin-quotidien/même-bulletin/"
     assert _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url=url).status_code == 201
@@ -193,6 +211,24 @@ def test_ingest_dedup_across_different_source_url_reuses_existing_bulletin(clien
     assert doc["status"] == "promoted" and doc["promoted_bulletin_id"] == bulletin_id
 
     assert client.get("/bulletins?status=all", headers=staff()).json()["total"] == 1
+
+
+def test_duplicate_guard_treats_decadaire_and_agro_medias_as_equivalent(db):
+    """Le bulletin décadaire déposé sur le dossier local partagé CITADEL est étiqueté
+    bulletin-agrometeo-pour-les-medias (format réel différent du scraper web), mais désigne le même
+    document ANAM qu'un bulletin-agrometeologique-decadaire de même date -- voir
+    scraping.types.EQUIVALENT_TYPE_GROUPS. Test unitaire direct (pas de PDF : les deux parseurs
+    réels rejettent le format de l'autre, un scénario bout-en-bout n'est donc pas réalisable ici)."""
+    issued_at = datetime(2026, 12, 10)
+    existing = Bulletin(title="BAD42", bulletin_type="bulletin-agrometeologique-decadaire", issued_at=issued_at)
+    db.add(existing)
+    db.commit()
+
+    duplicate = find_duplicate_bulletin(db, "bulletin-agrometeo-pour-les-medias", None, issued_at)
+    assert duplicate is not None and duplicate.id == existing.id
+
+    # types vraiment différents (pas dans le même groupe d'équivalence) : pas de faux positif
+    assert find_duplicate_bulletin(db, "bulletin-quotidien", None, issued_at) is None
 
 
 def test_ingest_each_newly_implemented_speakable_type_promotes_a_bulletin(client, staff):

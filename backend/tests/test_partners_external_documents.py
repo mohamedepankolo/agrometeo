@@ -135,6 +135,35 @@ def test_bulletin_with_partner(client, staff):
     assert r.json()["title"].startswith("Bulletin spécifique Reclim")
 
 
+def test_bulletin_manual_upload_general_and_partner_coexist_same_date(client, staff):
+    """Le garde-fou anti-doublon (même type/date, voir find_duplicate_bulletin) est scopé par
+    partenaire : un bulletin général et un bulletin partenaire (ex. RECLIM) pour la même date ne se
+    confondent jamais, quel que soit l'ordre d'arrivée (upload manuel au back-office)."""
+    partner_id = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()["id"]
+
+    general = client.post("/bulletins", headers=staff(), files={"file": ("b1.pdf", DECADAIRE_PDF, "application/pdf")},
+                          data={"bulletin_type": "bulletin-agrometeologique-decadaire"})
+    assert general.status_code == 201, general.text
+    specific = client.post("/bulletins", headers=staff(), files={"file": ("b2.pdf", DECADAIRE_PDF, "application/pdf")},
+                           data={"bulletin_type": "bulletin-agrometeologique-decadaire", "partner_id": partner_id})
+    assert specific.status_code == 201, specific.text
+    assert general.json()["id"] != specific.json()["id"]
+    assert general.json()["partner_id"] is None and specific.json()["partner_id"] == partner_id
+
+    listed = client.get("/bulletins?status=all", headers=staff()).json()
+    assert listed["total"] == 2
+
+    # ordre inverse (un autre partenaire et un autre type, pour un garde-fou vierge) : symétrique.
+    partner2_id = client.post("/partners", headers=staff(), data={"name": "Autre"}).json()["id"]
+    specific2 = client.post("/bulletins", headers=staff(), files={"file": ("b3.pdf", QUOTIDIEN_PDF, "application/pdf")},
+                            data={"partner_id": partner2_id})
+    assert specific2.status_code == 201, specific2.text
+    general2 = client.post("/bulletins", headers=staff(), files={"file": ("b4.pdf", QUOTIDIEN_PDF, "application/pdf")})
+    assert general2.status_code == 201, general2.text
+    assert specific2.json()["id"] != general2.json()["id"]
+    assert specific2.json()["partner_id"] == partner2_id and general2.json()["partner_id"] is None
+
+
 def test_bulletin_list_filters_by_partner(client, staff):
     partner_id = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()["id"]
     client.post("/bulletins", headers=staff(), files={"file": ("b1.pdf", DECADAIRE_PDF, "application/pdf")},
@@ -274,6 +303,23 @@ def test_ingest_dedup_is_scoped_by_partner(client, staff):
     assert specific_again.status_code == 201, specific_again.text
     assert specific_again.json()["promoted_bulletin_id"] == specific.json()["promoted_bulletin_id"]
 
+    assert client.get("/bulletins?status=all", headers=staff()).json()["total"] == 2
+
+
+def test_ingest_dedup_is_scoped_by_partner_reverse_order(client, staff):
+    """Même garde-fou que test_ingest_dedup_is_scoped_by_partner, mais avec le bulletin partenaire
+    arrivé en premier et le général ensuite : le résultat ne doit pas dépendre de l'ordre d'arrivée
+    des deux canaux."""
+    partner_id = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()["id"]
+
+    specific = _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF,
+                       source_url="https://x/specifique-reclim-premier", partner_id=partner_id)
+    assert specific.status_code == 201, specific.text
+
+    general = _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF,
+                      source_url="https://x/general-ensuite")
+    assert general.status_code == 201, general.text
+    assert general.json()["promoted_bulletin_id"] != specific.json()["promoted_bulletin_id"]
     assert client.get("/bulletins?status=all", headers=staff()).json()["total"] == 2
 
 

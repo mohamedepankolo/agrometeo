@@ -31,6 +31,21 @@ from .common import get_or_404, safe_filename
 router = APIRouter(prefix="/forecasts", tags=["Prévisions (Module 3)"])
 
 
+def _source_path(source_file: str) -> Path:
+    base = Path(get_settings().wrf_incoming_dir)
+    if not base.is_absolute():
+        base = (Path(__file__).resolve().parents[2] / base).resolve()
+    return base / safe_filename(source_file)
+
+
+def _run_out(run: ForecastRun) -> ForecastRunOut:
+    return ForecastRunOut(id=run.id, source_file=run.source_file, domain=run.domain,
+                          forecast_date=run.forecast_date, status=run.status, error=run.error,
+                          zones_done=run.zones_done, zones_skipped=run.zones_skipped,
+                          created_at=run.created_at, finished_at=run.finished_at,
+                          source_available=_source_path(run.source_file).exists())
+
+
 def _zone_forecast_out(zf: ZoneForecast, zone_name: str, fields: str) -> ZoneForecastOut:
     return ZoneForecastOut(
         id=zf.id, run_id=zf.run_id, zone_id=zf.zone_id, zone_name=zone_name,
@@ -102,19 +117,20 @@ def ingest_forecast(body: ForecastIngestRequest, background: BackgroundTasks,
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Ce fichier a déjà été ingéré.") from None
     background.add_task(forecast_jobs.run_forecast_ingest, run.id)
-    return run
+    return _run_out(run)
 
 
 @router.get("/runs", response_model=list[ForecastRunOut])
 def list_runs(limit: int = Query(default=20, ge=1, le=100),
              _: User = Depends(require_permission("content:manage")), db: Session = Depends(get_db)):
     """Historique des ingestions, de la plus récente à la plus ancienne."""
-    return db.scalars(select(ForecastRun).order_by(ForecastRun.created_at.desc()).limit(limit)).all()
+    runs = db.scalars(select(ForecastRun).order_by(ForecastRun.created_at.desc()).limit(limit)).all()
+    return [_run_out(r) for r in runs]
 
 
 @router.get("/runs/{run_id}", response_model=ForecastRunOut)
 def get_run(run_id: str, _: User = Depends(require_permission("content:manage")), db: Session = Depends(get_db)):
-    return get_or_404(db, ForecastRun, run_id, "Ingestion")
+    return _run_out(get_or_404(db, ForecastRun, run_id, "Ingestion"))
 
 
 @router.get("", response_model=list[ZoneForecastOut])
@@ -185,11 +201,7 @@ def raw_forecast_variables(
     run = get_or_404(db, ForecastRun, run_id, "Ingestion")
     zone = _resolve_zone(db, zone_id, zone_name)
 
-    settings = get_settings()
-    base = Path(settings.wrf_incoming_dir)
-    if not base.is_absolute():
-        base = (Path(__file__).resolve().parents[2] / base).resolve()
-    path = base / safe_filename(run.source_file)
+    path = _source_path(run.source_file)
     if path.is_dir():
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "Valeurs brutes non disponibles pour un run \"WEBGIS\" (plusieurs "

@@ -468,6 +468,8 @@ def test_raw_variable_requires_source_file_still_present(client, staff, wrf_file
     headers = staff(Role.agent_anam)
     r = client.post("/forecasts/ingest", json={"filename": wrf_file}, headers=headers)
     run_id = r.json()["id"]
+    assert client.get(f"/forecasts/runs/{run_id}", headers=headers).json()["source_available"] is True
+    assert client.get("/forecasts/runs", headers=headers).json()[0]["source_available"] is True
 
     import os
     os.remove(Path(get_settings().wrf_incoming_dir) / wrf_file)
@@ -475,6 +477,11 @@ def test_raw_variable_requires_source_file_still_present(client, staff, wrf_file
     r = client.get("/forecasts/raw", headers=headers,
                    params={"run_id": run_id, "zone_id": pilot_zone.id, "variable": "T2"})
     assert r.status_code == 409
+    # le run reste "ready" (ses résumés par zone restent valides) mais signale l'absence du fichier
+    # source, pour que le back-office puisse désactiver la consultation des variables brutes
+    # au lieu de laisser l'utilisateur tomber sur l'erreur 409 ci-dessus sans prévenir.
+    run = client.get(f"/forecasts/runs/{run_id}", headers=headers).json()
+    assert run["status"] == "ready" and run["source_available"] is False
 
 
 # --- Format "WEBGIS" (fichiers réels CITADEL, voir module3/wrf_reader.py:is_webgis_format) : un

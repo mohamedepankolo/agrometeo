@@ -554,6 +554,10 @@ class ForecastRunOut(BaseModel):
     zones_skipped: int
     created_at: datetime
     finished_at: datetime | None
+    source_available: bool = Field(description="Le fichier/dossier source est encore présent dans "
+                                                "wrf_incoming_dir -- si faux, GET /forecasts/raw échouera "
+                                                "pour ce run (nettoyage périodique du dossier) ; les résumés "
+                                                "par zone déjà calculés (GET /forecasts) restent disponibles.")
 
 
 class ZoneForecastOut(BaseModel):

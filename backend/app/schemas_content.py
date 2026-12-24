@@ -239,6 +239,13 @@ class BulletinOut(BaseModel):
     created_at: datetime
     published_at: datetime | None
     source: str
+    valid_until: datetime | None = Field(
+        default=None, description="Jusqu'à quand ce bulletin doit être affiché comme le bulletin courant "
+                                   "(ex. quotidien : 24h après son émission, donc 12h->12h prochain, "
+                                   "18h->18h prochain). Null si la notion ne s'applique pas à ce type. "
+                                   "Ne change pas le comportement de GET /bulletins/latest (qui renvoie toujours "
+                                   "le plus récent, expiré ou non) -- à utiliser côté client pour décider s'il "
+                                   "faut encore le présenter comme \"courant\" ou basculer vers l'historique.")
 
 
 class BulletinList(BaseModel):

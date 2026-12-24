@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import storage
 from .models import User, utcnow
+from .scraping import types as bulletin_types
 from .models_content import (
     Alert,
     AlertType,
@@ -121,15 +122,26 @@ def report_out(db: Session, r: Report) -> ReportOut:
     )
 
 
+# Durée pendant laquelle un bulletin doit encore être présenté comme le bulletin "courant" après son
+# émission -- seul le quotidien a une cadence assez régulière (deux éditions, 12h et 18h) pour que
+# "valide jusqu'à la prochaine édition" se traduise simplement en 24h ; les autres types (décadaire,
+# hebdomadaire, mensuel...) n'ont pas encore cette notion (valid_until reste null pour eux).
+BULLETIN_VALIDITY: dict[str, timedelta] = {
+    bulletin_types.DEFAULT_TYPE: timedelta(hours=24),  # bulletin-quotidien : 12h->12h prochain, 18h->18h prochain
+}
+
+
 def bulletin_out(db: Session, b: Bulletin, staff: bool = False) -> BulletinOut:
     partner_name = db.get(Partner, b.partner_id).name if b.partner_id else None
     is_public = b.status == ContentStatus.published
     pdf_url = storage.media_url(b.pdf_path) if is_public else storage.signed_media_url(b.pdf_path)
+    validity = BULLETIN_VALIDITY.get(b.bulletin_type)
+    valid_until = b.issued_at + validity if b.issued_at and validity else None
     return BulletinOut(
         id=b.id, title=b.title, bulletin_type=b.bulletin_type, partner_id=b.partner_id, partner_name=partner_name,
         date_text=b.date_text, issued_at=b.issued_at, status=b.status, parsed=b.parsed,
         texts=b.texts, pdf_url=pdf_url, media=media_info(b, is_public, staff), created_at=b.created_at,
-        published_at=b.published_at, source=source_citation(db),
+        published_at=b.published_at, source=source_citation(db), valid_until=valid_until,
     )
 
 

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app import media_jobs, notifications
 from app.models import Role
@@ -80,6 +80,19 @@ def test_bulletin_latest_is_the_most_recent_by_issue_date(client, staff):
         client.post(f"/bulletins/{bid}/publish", headers=staff(), params={"broadcast": False})
     assert client.get("/bulletins/latest").json()["id"] == new
     assert [b["id"] for b in client.get("/bulletins").json()["items"]] == [new, old]
+
+
+def test_bulletin_quotidien_valid_until_is_24h_after_issue_other_types_null(client, staff):
+    quotidien = (SAMPLES / "Bulletin_quotidien_sample.pdf").read_bytes()
+    r = client.post("/bulletins", headers=staff(), files={"file": ("q.pdf", quotidien, "application/pdf")},
+                    data={"bulletin_type": "bulletin-quotidien"})
+    assert r.status_code == 201, r.text
+    b = r.json()
+    issued_at = datetime.fromisoformat(b["issued_at"])
+    assert datetime.fromisoformat(b["valid_until"]) == issued_at + timedelta(hours=24)
+
+    decadaire = _import(client, staff).json()
+    assert decadaire["valid_until"] is None
 
 
 def test_bulletin_list_filters_by_date(client, staff):

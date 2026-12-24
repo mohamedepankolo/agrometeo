@@ -23,7 +23,7 @@ from ..scraping import types as bulletin_types
 from ..scraping.errors import BulletinFormatError
 from ..scraping.pdf_text import extract_text as extract_raw_text
 from ..schemas_content import ExternalDocumentList, ExternalDocumentOut
-from .common import get_or_404, parse_fr_date
+from .common import find_duplicate_bulletin, get_or_404, parse_fr_date
 
 router = APIRouter(prefix="/external-documents", tags=["Documents externes (scraper)"])
 
@@ -87,6 +87,18 @@ def ingest_external_document(
     doc.issued_at = parse_fr_date(parsed.get("date_text")) or parse_fr_date(published_label)
 
     if info.speakable:
+        # Même contenu déjà arrivé par un autre canal (scraper web, dossier local partagé sur
+        # CITADEL, upload manuel au back-office) : on garde le bulletin existant plutôt que d'en
+        # publier un doublon -- ce document reste tracé (texte/PDF conservés) mais pointe vers le
+        # bulletin déjà là au lieu d'en créer un nouveau.
+        duplicate = find_duplicate_bulletin(db, source_type, None, parsed.get("date_text"))
+        if duplicate is not None:
+            doc.promoted_bulletin_id = duplicate.id
+            doc.status = ExternalDocumentStatus.promoted
+            doc.status_detail = f"Doublon détecté : bulletin déjà existant ({duplicate.id}) conservé."
+            db.commit()
+            return external_document_out(doc)
+
         # `title` (texte brut scrapé sur la page) peut être un nom de fichier ou une URL selon le
         # type -- jamais utilisé comme titre affiché : à défaut de `date_text`, on retombe sur le
         # libellé du type + `published_label` (ex. "N°31", déjà lisible, voir ExternalDocument).

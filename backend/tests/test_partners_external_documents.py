@@ -110,6 +110,19 @@ def test_bulletin_defaults_to_quotidien_and_general_partner(client, staff):
     assert full["media"]["status"] == "ready"
 
 
+def test_bulletin_manual_upload_rejects_duplicate_of_existing_date(client, staff):
+    """Même PDF (même type/date) déjà publié -- ex. arrivé via le scraper ou le dossier local
+    partagé -- avant que quelqu'un l'uploade aussi manuellement au back-office : refusé (409),
+    pas de doublon créé."""
+    r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", QUOTIDIEN_PDF, "application/pdf")})
+    assert r.status_code == 201, r.text
+
+    dup = client.post("/bulletins", headers=staff(), files={"file": ("b2.pdf", QUOTIDIEN_PDF, "application/pdf")})
+    assert dup.status_code == 409, dup.text
+
+    assert client.get("/bulletins?status=all", headers=staff()).json()["total"] == 1
+
+
 def test_bulletin_with_partner(client, staff):
     partner_id = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()["id"]
     r = client.post("/bulletins", headers=staff(), files={"file": ("b.pdf", DECADAIRE_PDF, "application/pdf")},
@@ -164,6 +177,22 @@ def test_ingest_dedup_by_source_url(client, staff):
     url = "https://meteoburkina.bf/produits/bulletin-quotidien/même-bulletin/"
     assert _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url=url).status_code == 201
     assert _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url=url).status_code == 409
+
+
+def test_ingest_dedup_across_different_source_url_reuses_existing_bulletin(client, staff):
+    """Même contenu (même type/date) arrivé par un autre canal -- ex. scraper web puis dossier local
+    partagé sur CITADEL, source_url différent dans chaque cas -- ne doit pas publier un 2e bulletin :
+    le nouveau document est quand même tracé (pas de 409), mais pointe vers le bulletin existant."""
+    first = _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url="https://x/canal-a")
+    assert first.status_code == 201, first.text
+    bulletin_id = first.json()["promoted_bulletin_id"]
+
+    second = _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF, source_url="https://x/canal-b")
+    assert second.status_code == 201, second.text
+    doc = second.json()
+    assert doc["status"] == "promoted" and doc["promoted_bulletin_id"] == bulletin_id
+
+    assert client.get("/bulletins?status=all", headers=staff()).json()["total"] == 1
 
 
 def test_ingest_each_newly_implemented_speakable_type_promotes_a_bulletin(client, staff):

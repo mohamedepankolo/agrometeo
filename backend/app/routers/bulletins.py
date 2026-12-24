@@ -19,7 +19,7 @@ from ..scraping import types as bulletin_types
 from ..scraping.errors import BulletinFormatError
 from ..schemas_content import BroadcastOut, BulletinList, BulletinOut, BulletinTypeOut, BulletinUpdate, ShareKit
 from ..seed import get_setting
-from .common import day_range, get_or_404, parse_fr_date, require_visible, status_filter
+from .common import day_range, find_duplicate_bulletin, get_or_404, parse_fr_date, require_visible, status_filter
 
 router = APIRouter(prefix="/bulletins", tags=["Bulletins"])
 
@@ -123,6 +123,17 @@ def import_bulletin(background: BackgroundTasks, file: UploadFile = File(descrip
     bulletin.parsed = parsed
     bulletin.date_text = parsed.get("date_text")
     bulletin.issued_at = parse_fr_date(parsed.get("date_text"))
+
+    # Même contenu déjà arrivé par un autre canal (scraper web, dossier local partagé sur CITADEL) :
+    # on refuse l'import plutôt que de publier un doublon.
+    duplicate = find_duplicate_bulletin(db, bulletin_type, partner_id, bulletin.date_text, exclude_id=bulletin.id)
+    if duplicate is not None:
+        db.rollback()
+        shutil.rmtree(pdf_dir, ignore_errors=True)
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"Un bulletin existe déjà pour ce type et cette date ({bulletin.date_text}) : "
+                            f"id={duplicate.id}.")
+
     # Même convention que external_documents.ingest_external_document : le libellé du type plutôt
     # qu'un intitulé générique toujours "agrométéorologique", faux pour les 7 autres types manuels.
     info = bulletin_types.TYPES[bulletin_type]

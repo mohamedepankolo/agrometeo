@@ -11,6 +11,16 @@ parcourant la liste SANS avoir à ouvrir chaque page de détail), parcourt la pa
 ouvre sa page de détail pour trouver le PDF, le télécharge et l'envoie à
 `POST /external-documents/ingest`.
 
+Filtre supplémentaire (état local persisté, voir STATE_PATH) : `GET /external-documents/latest`
+pointe vers la ligne la plus RÉCEMMENT INSÉRÉE (created_at), pas vers la plus récente au sens du
+site -- un gros rattrapage (backfill) peut donc insérer des entrées dans un ordre différent de
+celui du site, et laisser le curseur "coincé" derrière des entrées déjà connues. Sans filtre, le
+script re-parcourt alors les mêmes dizaines d'entrées à chaque passage, retélécharge leurs PDF pour
+se les voir refuser (409, déjà connues) -- ou, pire, reste bloqué sur une entrée du site sans aucun
+PDF (ex. une page de test publiée par erreur) qu'il ne peut ni ingérer ni jamais marquer comme vue.
+On mémorise donc, par type, chaque `detail_url` déjà traité (ingéré, déjà connu, ou sans PDF) : un
+passage ultérieur les saute sans requête réseau, qu'il ait ou non retrouvé le curseur.
+
 Pensé pour tourner périodiquement via une tâche cron (toutes les 2 heures, utilisateur `citadelle`,
 pas root -- n'installe ni ne modifie rien au niveau système) :
 
@@ -24,14 +34,17 @@ volontairement sans défaut, jamais d'identifiant en dur dans un script versionn
   ANAM_ADMIN_EMAIL       (défaut: admin@anam-demo.bf)
   ANAM_ADMIN_PASSWORD    (obligatoire)
   ANAM_ADMIN_TOTP_SECRET (obligatoire)
+  AUTO_SCRAPE_STATE      (défaut: <dossier du script>/state.json)
 
 Dépendances de ce script (venv dédié, PAS celui du backend) : requests, beautifulsoup4, pyotp.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+from pathlib import Path
 from urllib.parse import unquote, urljoin
 
 import pyotp
@@ -43,27 +56,46 @@ ADMIN_EMAIL = os.environ.get("ANAM_ADMIN_EMAIL", "admin@anam-demo.bf")
 ADMIN_PASSWORD = os.environ["ANAM_ADMIN_PASSWORD"]
 ADMIN_TOTP_SECRET = os.environ["ANAM_ADMIN_TOTP_SECRET"]
 
+STATE_PATH = Path(os.environ.get("AUTO_SCRAPE_STATE", str(Path(__file__).resolve().parent / "state.json")))
+
 SITE_BASE = "https://meteoburkina.bf"
 
 # (slug, chemin de la page de liste) -- doit rester synchronisé avec backend/app/scraping/types.py
+# Recentré le 2026-12-24 sur les 5 types "bulletins généraux (ANAM)" prioritaires (entretien ANAM du
+# 2026-12-22) -- les 9 autres types restent dans la taxonomie (back-office, local watcher) mais sont
+# mis en pause ici : à réactiver plus tard, simple decommenter.
 TYPES = [
     ("bulletin-quotidien", "/produits/bulletin-quotidien/"),
     ("bulletin-mensuel", "/produits/bulletin-mensuel/"),
     ("bulletin-hebdomadaire", "/produits/bulletin-hebdomadaire/"),
     ("bulletin-clima-sante", "/produits/bulletin-clima-sante/"),
-    ("climat-du-burkina-faso", "/produits/climat-du-burkina-faso/"),
-    ("bulletin-de-previsions-saisonnieres", "/produits/bulletin-de-previsions-saisonnieres/"),
-    ("etat-annuel-du-climat", "/produits/etat-annuel-du-climat/"),
-    ("bulletin-climat-sante", "/produits/bulletin-climat-sante/"),
-    ("bulletin-eau-energie", "/produits/bulletin-eau-energie/"),
-    ("bulletin-climatique-mensuel", "/produits/bulletin-climatique-mensuel/"),
-    ("bulletin-de-suivi-de-la-sécheresse", "/produits/bulletin-de-suivi-de-la-sécheresse/"),
     ("bulletin-agrometeologique-decadaire", "/produits/bulletin-agrometeologique-decadaire/"),
-    ("bulletin-agrometeorologique-mensuel", "/produits/bulletin-agrometeorologique-mensuel/"),
-    ("bulletin-agrometeo-pour-les-medias", "/produits/bulletin-agrometeo-pour-les-medias/"),
+    # ("climat-du-burkina-faso", "/produits/climat-du-burkina-faso/"),
+    # ("bulletin-de-previsions-saisonnieres", "/produits/bulletin-de-previsions-saisonnieres/"),
+    # ("etat-annuel-du-climat", "/produits/etat-annuel-du-climat/"),
+    # ("bulletin-climat-sante", "/produits/bulletin-climat-sante/"),
+    # ("bulletin-eau-energie", "/produits/bulletin-eau-energie/"),
+    # ("bulletin-climatique-mensuel", "/produits/bulletin-climatique-mensuel/"),
+    # ("bulletin-de-suivi-de-la-sécheresse", "/produits/bulletin-de-suivi-de-la-sécheresse/"),
+    # ("bulletin-agrometeorologique-mensuel", "/produits/bulletin-agrometeorologique-mensuel/"),
+    # ("bulletin-agrometeo-pour-les-medias", "/produits/bulletin-agrometeo-pour-les-medias/"),
 ]
 
 MAX_PAGES = 15  # sécurité : jamais plus loin dans l'historique en un seul passage, même au 1er lancement
+
+
+def load_state() -> dict:
+    if STATE_PATH.exists():
+        try:
+            return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            log(f"etat local illisible ({exc}), redemarre a vide")
+    return {}
+
+
+def save_state(state: dict) -> None:
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    STATE_PATH.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def log(msg: str) -> None:
@@ -149,11 +181,13 @@ def find_pdf_url(detail_url: str) -> str | None:
 
 
 def main() -> int:
+    state = load_state()
     token = login()
     headers = {"Authorization": f"Bearer {token}"}
 
     total_ingested = 0
     for slug, list_path in TYPES:
+        seen = state.setdefault(slug, {})
         try:
             r = _authed("GET", f"{BASE_URL}/external-documents/latest", headers,
                         params={"source_type": slug}, timeout=20)
@@ -161,47 +195,58 @@ def main() -> int:
             known_detail_url = r.json()
             entries = new_entries_since(list_path, known_detail_url)
         except requests.RequestException as exc:
-            # Un incident réseau (site source ou API) ne doit pas empêcher d'essayer les 13 autres
+            # Un incident réseau (site source ou API) ne doit pas empêcher d'essayer les autres
             # types : on reprendra ce type-ci au prochain passage cron (toutes les 2h).
             log(f"[{slug}] echec reseau pendant la recherche de nouvelles entrées, ignoré ce passage : {exc}")
             continue
 
+        # Filtre les entrées déjà traitées lors d'un passage précédent (ingérées, déjà connues, ou
+        # sans PDF) : évite de retélécharger/retenter indéfiniment les mêmes pages quand le curseur
+        # `known_detail_url` reste coincé derrière elles (backfill désordonné, page sans PDF -- voir
+        # le docstring du module).
+        entries = [e for e in entries if e["detail_url"] not in seen]
         if not entries:
             continue
         log(f"[{slug}] {len(entries)} nouvelle(s) entrée(s) détectée(s)")
 
         for entry in reversed(entries):  # du plus ancien au plus récent : ingère dans l'ordre chronologique
+            url = entry["detail_url"]
             try:
-                pdf_url = find_pdf_url(entry["detail_url"])
+                pdf_url = find_pdf_url(url)
                 if not pdf_url:
-                    log(f"  pas de PDF trouvé sur {entry['detail_url']}, ignoré")
+                    log(f"  pas de PDF trouvé sur {url}, ignoré définitivement")
+                    seen[url] = "pas_de_pdf"
                     continue
 
                 pdf_resp = requests.get(pdf_url, timeout=60)
                 if pdf_resp.status_code != 200 or not pdf_resp.content.startswith(b"%PDF"):
                     log(f"  echec du telechargement du PDF ({pdf_resp.status_code}) : {pdf_url}")
-                    continue
+                    continue  # pas marqué vu : retenté au prochain passage (incident peut-être transitoire)
 
                 # NB : la clé de dédoublonnage côté API est `source_url`, ici la page de DÉTAIL (stable
                 # et lisible), pas l'URL du PDF (identifiants numériques non séquentiels sur le site).
                 files = {"file": ("document.pdf", pdf_resp.content, "application/pdf")}
-                data = {"source_type": slug, "source_url": entry["detail_url"],
+                data = {"source_type": slug, "source_url": url,
                         "title": entry["title"] or slug, "published_label": entry["title"]}
                 ir = _authed("POST", f"{BASE_URL}/external-documents/ingest", headers,
                              data=data, files=files, timeout=120)
                 if ir.status_code == 409:
-                    continue  # déjà ingéré entre-temps
+                    seen[url] = "deja_connu"
+                    continue
                 if ir.status_code != 201:
                     log(f"  echec de l'ingestion ({ir.status_code}) : {ir.text[:300]}")
-                    continue
+                    continue  # pas marqué vu : retenté au prochain passage
+                seen[url] = "ingere"
                 total_ingested += 1
                 log(f"  ok : {entry['title']}")
             except requests.RequestException as exc:
                 # Idem : un incident réseau sur UNE entrée ne doit pas faire perdre les entrées
-                # suivantes (ni les 13 autres types) -- celle-ci sera retentée au prochain passage,
-                # puisqu'elle n'a pas été marquée comme ingérée côté API.
-                log(f"  echec reseau sur {entry['detail_url']}, ignoré ce passage : {exc}")
+                # suivantes (ni les autres types) -- celle-ci sera retentée au prochain passage,
+                # puisqu'elle n'a pas été marquée comme vue.
+                log(f"  echec reseau sur {url}, ignoré ce passage : {exc}")
                 continue
+            finally:
+                save_state(state)
 
     log(f"termine : {total_ingested} nouveau(x) document(s) ingere(s)")
     return 0

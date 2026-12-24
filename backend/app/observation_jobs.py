@@ -26,15 +26,31 @@ def _find_or_create_station(db: Session, record: dict) -> Station:
     """Rattache un relevé à sa station : d'abord par `external_id` (code stable du format Excel
     officiel, voir module2/README.md), sinon par nom (format GeoJSON, ou première apparition
     d'une station). Si une station déjà connue par son nom reçoit maintenant un `external_id` ou
-    un `station_kind` qu'elle n'avait pas encore, on le complète plutôt que de l'ignorer."""
+    un `station_kind` qu'elle n'avait pas encore, on le complète plutôt que de l'ignorer.
+
+    Deux stations différentes peuvent partager le même nom affiché avec des `external_id`
+    différents (ex. "Bobo-Dioulasso", voir module2/README.md) : le repli par nom ne doit alors
+    PAS les fusionner -- sinon un deuxième relevé le même jour pour la "même" station au sens du
+    nom finit en doublon (station_id, observed_date) au moment du commit. On ne réutilise une
+    station trouvée par son nom que si elle n'a pas déjà un `external_id` différent du nôtre ; la
+    nouvelle station créée dans ce cas a son nom complété du code (`Station.name` est unique en
+    base), voir plus bas."""
     external_id = record.get("external_id")
     station = None
     if external_id:
         station = db.scalar(select(Station).where(Station.external_id == external_id))
     if station is None:
-        station = db.scalar(select(Station).where(Station.name == record["station"]))
+        by_name = db.scalar(select(Station).where(Station.name == record["station"]))
+        if by_name is not None and not (external_id and by_name.external_id and by_name.external_id != external_id):
+            station = by_name
     if station is None:
-        station = Station(name=record["station"], latitude=record["latitude"], longitude=record["longitude"],
+        name = record["station"]
+        if external_id and db.scalar(select(Station).where(Station.name == name)) is not None:
+            # Même nom, code différent (ex. "Bobo-Dioulasso", voir module2/README.md) : `name` a
+            # une contrainte d'unicité en base -- on le complète du code pour rester créable sans
+            # fusionner à tort avec l'autre station du même nom.
+            name = f"{name} ({external_id})"
+        station = Station(name=name, latitude=record["latitude"], longitude=record["longitude"],
                           external_id=external_id, station_kind=record.get("station_kind"))
         db.add(station)
         db.flush()  # obtenir station.id avant de créer l'observation qui y pointe
@@ -55,17 +71,25 @@ def ingest_file(db: Session, path: Path) -> dict:
     fields = _FIELD_BY_KIND[kind]
 
     created = updated = 0
+    pending: dict[str, StationObservation] = {}  # station_id -> observation déjà vue DANS ce fichier
+    # (la session a autoflush=False (voir app/db.py) : un select() ne voit pas un `add()` du même
+    # fichier pas encore flushé -- un doublon (ex. ligne dupliquée dans l'export) créerait donc un
+    # 2e INSERT pour la même (station_id, observed_date) et ferait échouer la contrainte d'unicité
+    # au commit, plutôt que de mettre à jour le même relevé)
     for record in records:
         station = _find_or_create_station(db, record)
 
-        obs = db.scalar(select(StationObservation).where(
-            StationObservation.station_id == station.id, StationObservation.observed_date == date))
+        obs = pending.get(station.id)
+        if obs is None:
+            obs = db.scalar(select(StationObservation).where(
+                StationObservation.station_id == station.id, StationObservation.observed_date == date))
         if obs is None:
             obs = StationObservation(station_id=station.id, observed_date=date)
             db.add(obs)
             created += 1
         else:
             updated += 1
+        pending[station.id] = obs
         for source_key, column in fields.items():
             setattr(obs, column, record[source_key])
 

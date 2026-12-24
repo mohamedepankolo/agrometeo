@@ -283,6 +283,51 @@ def test_ingest_xlsx_matches_existing_station_by_external_id_even_if_name_change
     assert len([s for s in stations if s["external_id"] == "200132W"]) == 1
 
 
+def test_ingest_xlsx_same_name_different_external_id_creates_two_stations(client, staff, incoming):
+    """Deux stations distinctes peuvent partager le même nom affiché avec des codes différents
+    (ex. réel : "Bobo-Dioulasso", voir module2/README.md) -- régression : ça faisait planter
+    l'ingestion (contrainte d'unicité station_id/observed_date violée au commit) en fusionnant à
+    tort la 2e ligne sur la station de la 1ère (repli par nom, sans vérifier le code)."""
+    _write_xlsx(incoming / "ExportTMIN_TMAX_20261214.xlsx", _XLSX_TMIN_TMAX_COLS, [
+        ["200001W", 2026, 12, 14, "Bobo-Dioulasso", 20.0, 35.0, -4.3, 11.1667, "CLASSIQUE"],
+        ["200002W", 2026, 12, 14, "Bobo-Dioulasso", 19.0, 34.0, -4.347839, 11.157519, "ADCON"],
+    ])
+    r = client.post("/observations/ingest", json={"filename": "ExportTMIN_TMAX_20261214.xlsx"},
+                    headers=staff(Role.agent_anam))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"kind": "temperature", "observed_date": "2026-12-14",
+                        "stations_created": 2, "stations_updated": 0}
+
+    # `Station.name` est unique en base : la 2e station, même nom affiché mais code différent, est
+    # créée avec son nom complété du code pour rester distincte sans violer la contrainte.
+    stations = {s["external_id"]: s for s in client.get("/observations/stations").json()
+               if s["name"].startswith("Bobo-Dioulasso")}
+    assert set(stations) == {"200001W", "200002W"}
+    assert stations["200001W"]["name"] == "Bobo-Dioulasso"
+    assert stations["200002W"]["name"] == "Bobo-Dioulasso (200002W)"
+
+    obs = client.get("/observations", params={"observed_date": "2026-12-14"}).json()
+    assert {o["temp_min_c"] for o in obs} == {20.0, 19.0}
+
+
+def test_ingest_xlsx_duplicate_row_in_same_file_updates_instead_of_crashing(client, staff, incoming):
+    """Une ligne dupliquée dans le même export (même code station, même jour) ne doit pas planter
+    l'ingestion (contrainte d'unicité station_id/observed_date violée au commit si la 2e occurrence
+    n'est pas reconnue comme déjà traitée dans ce même fichier)."""
+    _write_xlsx(incoming / "ExportRR_20261214.xlsx", _XLSX_RR_COLS, [
+        ["200003W", "RR", 2026, 12, 14, 5, "Pô-test", -1.15, 11.1667, "ADCON"],
+        ["200003W", "RR", 2026, 12, 14, 7, "Pô-test", -1.15, 11.1667, "ADCON"],
+    ])
+    r = client.post("/observations/ingest", json={"filename": "ExportRR_20261214.xlsx"},
+                    headers=staff(Role.agent_anam))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"kind": "pluviometrie", "observed_date": "2026-12-14",
+                        "stations_created": 1, "stations_updated": 1}
+
+    [obs] = client.get("/observations", params={"station_name": "Pô-test"}).json()
+    assert obs["rainfall_mm"] == 7  # la 2e occurrence (dernière lue) l'emporte
+
+
 def test_ingest_xlsx_backfills_external_id_on_station_known_only_by_name(client, staff, incoming):
     """Une station créée via l'ancien format GeoJSON (pas de code) est ensuite rattachée par nom à
     son premier import Excel, qui complète son `external_id`/`station_kind` plutôt que d'ignorer

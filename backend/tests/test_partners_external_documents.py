@@ -134,6 +134,19 @@ def test_bulletin_with_partner(client, staff):
     assert r.json()["partner_id"] == partner_id and r.json()["partner_name"] == "Reclim"
 
 
+def test_bulletin_list_filters_by_partner(client, staff):
+    partner_id = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()["id"]
+    client.post("/bulletins", headers=staff(), files={"file": ("b1.pdf", DECADAIRE_PDF, "application/pdf")},
+               data={"bulletin_type": "bulletin-agrometeologique-decadaire", "partner_id": partner_id})
+    client.post("/bulletins", headers=staff(), files={"file": ("b2.pdf", QUOTIDIEN_PDF, "application/pdf")})
+
+    only_reclim = client.get("/bulletins", params={"status": "all", "partner_id": partner_id}, headers=staff()).json()
+    assert only_reclim["total"] == 1 and only_reclim["items"][0]["partner_id"] == partner_id
+
+    all_ = client.get("/bulletins", params={"status": "all"}, headers=staff()).json()
+    assert all_["total"] == 2
+
+
 def test_bulletin_quotidien_18h_edition_accepted_without_observed_section(client, staff):
     """Édition du soir (pas de section "temps des dernières 24 heures", juste la prévision) : un
     vrai 2e bulletin du jour, pas un doublon -- voir backend/app/scraping/parsers/quotidien.py."""
@@ -158,10 +171,13 @@ def test_bulletin_hebdomadaire_type_accepted_with_matching_content(client, staff
 
 
 # ------------------------------------------------------------ scraper (POST /external-documents/ingest)
-def _ingest(client, staff, *, source_type, content, source_url="https://meteoburkina.bf/x/", title="Bulletin"):
+def _ingest(client, staff, *, source_type, content, source_url="https://meteoburkina.bf/x/", title="Bulletin",
+           partner_id=None):
+    data = {"source_type": source_type, "source_url": source_url, "title": title}
+    if partner_id:
+        data["partner_id"] = partner_id
     return client.post("/external-documents/ingest", headers=staff(),
-                       files={"file": ("doc.pdf", content, "application/pdf")},
-                       data={"source_type": source_type, "source_url": source_url, "title": title})
+                       files={"file": ("doc.pdf", content, "application/pdf")}, data=data)
 
 
 def test_ingest_speakable_type_promotes_a_bulletin(client, staff):
@@ -211,6 +227,52 @@ def test_ingest_dedup_across_different_source_url_reuses_existing_bulletin(clien
     assert doc["status"] == "promoted" and doc["promoted_bulletin_id"] == bulletin_id
 
     assert client.get("/bulletins?status=all", headers=staff()).json()["total"] == 1
+
+
+def test_ingest_with_partner_tags_the_bulletin(client, staff):
+    """Bulletin "spécifique" partenaire (ex. RECLIM) déposé localement sur le serveur (voir
+    backend/scripts/auto_watch_local_bulletins.py, dossier specifiques/<partenaire>/) -- même
+    format que le décadaire (parsed via le pipeline RECLIM, voir parsers/decadaire.py), mais
+    rattaché à un partenaire plutôt qu'un bulletin "Général"."""
+    partner_id = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()["id"]
+    r = _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF,
+               partner_id=partner_id)
+    assert r.status_code == 201, r.text
+    doc = r.json()
+    assert doc["partner_id"] == partner_id
+    bulletin = client.get(f"/bulletins/{doc['promoted_bulletin_id']}").json()
+    assert bulletin["partner_id"] == partner_id and bulletin["partner_name"] == "Reclim"
+
+
+def test_ingest_unknown_partner_rejected(client, staff):
+    r = _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF,
+               partner_id="not-a-real-id")
+    assert r.status_code == 422
+
+
+def test_ingest_dedup_is_scoped_by_partner(client, staff):
+    """Le même jour, le décadaire public (sans partenaire) et un bulletin spécifique RECLIM (même
+    type, même date) sont deux documents distincts -- la détection de doublon ne doit pas confondre
+    l'un avec l'autre (voir find_duplicate_bulletin, scopé par partner_id)."""
+    partner_id = client.post("/partners", headers=staff(), data={"name": "Reclim"}).json()["id"]
+
+    general = _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF,
+                      source_url="https://x/general")
+    assert general.status_code == 201, general.text
+
+    specific = _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF,
+                       source_url="https://x/specifique-reclim", partner_id=partner_id)
+    assert specific.status_code == 201, specific.text
+    assert specific.json()["promoted_bulletin_id"] != general.json()["promoted_bulletin_id"]
+
+    # Un 2e dépôt du même bulletin RECLIM (autre canal, même partenaire) doit, lui, être reconnu
+    # comme doublon et pointer vers le bulletin RECLIM déjà créé -- pas vers le bulletin général.
+    specific_again = _ingest(client, staff, source_type="bulletin-agrometeologique-decadaire", content=DECADAIRE_PDF,
+                             source_url="https://x/specifique-reclim-bis", partner_id=partner_id)
+    assert specific_again.status_code == 201, specific_again.text
+    assert specific_again.json()["promoted_bulletin_id"] == specific.json()["promoted_bulletin_id"]
+
+    assert client.get("/bulletins?status=all", headers=staff()).json()["total"] == 2
 
 
 def test_duplicate_guard_treats_decadaire_and_agro_medias_as_equivalent(db):

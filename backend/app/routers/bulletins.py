@@ -38,6 +38,9 @@ def list_bulletins(
     status_: Literal["published", "draft", "archived", "all"] = Query(default="published", alias="status"),
     date: str | None = Query(default=None, description="AAAA-MM-JJ : uniquement le bulletin émis ce jour-là "
                                                         "(retrouver un bulletin d'un jour passé sans parcourir toute la liste)"),
+    partner_id: str | None = Query(default=None, description="Uniquement les bulletins \"spécifiques\" de ce "
+                                                              "partenaire (voir GET /partners) ; absent = tous "
+                                                              "les bulletins, généraux et spécifiques confondus."),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     user: User | None = Depends(get_optional_user),
@@ -51,6 +54,8 @@ def list_bulletins(
     if date:
         start, end = day_range(date)
         stmt = stmt.where(Bulletin.issued_at >= start, Bulletin.issued_at < end)
+    if partner_id:
+        stmt = stmt.where(Bulletin.partner_id == partner_id)
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     # Un bulletin sans date de contenu extraite (`issued_at` NULL, échec du parseur) ne doit jamais
     # dépasser un bulletin correctement daté sous prétexte qu'il a été chargé plus récemment --

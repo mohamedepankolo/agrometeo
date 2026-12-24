@@ -16,7 +16,7 @@ from .. import diffusion, media_jobs, storage
 from ..content_views import external_document_out
 from ..db import get_db
 from ..models import User, utcnow
-from ..models_content import Bulletin, ContentStatus, ExternalDocument, ExternalDocumentStatus, MediaStatus
+from ..models_content import Bulletin, ContentStatus, ExternalDocument, ExternalDocumentStatus, MediaStatus, Partner
 from ..rbac import require_permission
 from ..scraping import guard
 from ..scraping import types as bulletin_types
@@ -47,6 +47,10 @@ def ingest_external_document(
     source_url: str = Form(...),
     title: str = Form(...),
     published_label: str | None = Form(default=None),
+    partner_id: str | None = Form(default=None, description="Partenaire associé (voir GET /partners) -- pour un "
+                                                             "bulletin \"spécifique\" partenaire (ex. RECLIM) déposé "
+                                                             "localement sur le serveur ; absent = bulletin général, "
+                                                             "comme pour le scraper web."),
     file: UploadFile = File(...),
     user: User = Depends(require_permission("content:manage")),
     db: Session = Depends(get_db),
@@ -55,9 +59,12 @@ def ingest_external_document(
     que `ForecastRun.source_file`), garde-fou anti-parasite, parsing selon `source_type`."""
     if source_type not in bulletin_types.TYPES:
         raise HTTPException(422, f"Type de document inconnu : {source_type!r}.")
+    if partner_id and db.get(Partner, partner_id) is None:
+        raise HTTPException(422, "Partenaire introuvable.")
 
     doc = ExternalDocument(source_type=source_type, source_url=source_url, title=title,
-                          published_label=published_label, raw_text="", status=ExternalDocumentStatus.new)
+                          published_label=published_label, partner_id=partner_id, raw_text="",
+                          status=ExternalDocumentStatus.new)
     db.add(doc)
     try:
         db.flush()
@@ -92,7 +99,7 @@ def ingest_external_document(
         # CITADEL, upload manuel au back-office) : on garde le bulletin existant plutôt que d'en
         # publier un doublon -- ce document reste tracé (texte/PDF conservés) mais pointe vers le
         # bulletin déjà là au lieu d'en créer un nouveau.
-        duplicate = find_duplicate_bulletin(db, source_type, None, doc.issued_at)
+        duplicate = find_duplicate_bulletin(db, source_type, partner_id, doc.issued_at)
         if duplicate is not None:
             doc.promoted_bulletin_id = duplicate.id
             doc.status = ExternalDocumentStatus.promoted
@@ -105,7 +112,7 @@ def ingest_external_document(
         # libellé du type + `published_label` (ex. "N°31", déjà lisible, voir ExternalDocument).
         date_or_label = parsed.get("date_text") or published_label
         bulletin_title = f"{info.label_fr} - {date_or_label}" if date_or_label else info.label_fr
-        bulletin = Bulletin(title=bulletin_title, bulletin_type=source_type, partner_id=None,
+        bulletin = Bulletin(title=bulletin_title, bulletin_type=source_type, partner_id=partner_id,
                             pdf_path=doc.pdf_path, parsed=parsed, date_text=parsed.get("date_text"),
                             issued_at=doc.issued_at, media_status=MediaStatus.processing,
                             status=ContentStatus.published, published_at=utcnow(), created_by=user.id)

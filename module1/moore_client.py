@@ -245,17 +245,41 @@ def _strip_pause_commas(text_moore: str) -> str:
     return _TTS_PAUSE_COMMA_RE.sub(" ", text_moore).strip()
 
 
+def _hard_split(text: str, max_chars: int = _TTS_MAX_CHARS) -> list[str]:
+    """Decoupe sur les espaces (jamais en plein mot) un texte qui n'a pas de ponctuation forte
+    exploitable par `_split_for_tts` -- ex. un tableau de donnees (releves pluviometriques par
+    commune) aplati en texte continu par l'extraction PDF des bulletins mensuels "situation
+    pluviometrique" : une seule "phrase" au sens de `_split_for_tts` y depasse alors de loin
+    `_TTS_MAX_CHARS`, ce que le service TTS refuse (500) plutot que de le lire (constate en prod,
+    bulletins mensuels du 2 et 29/10 2026)."""
+    words = text.split(" ")
+    blocks: list[str] = []
+    current = ""
+    for word in words:
+        candidate = f"{current} {word}".strip() if current else word
+        if len(candidate) > max_chars and current:
+            blocks.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        blocks.append(current)
+    return blocks
+
+
 def _split_for_tts(text_moore: str) -> list[str]:
     sentences = [s.strip() for s in re.split(r"(?<=[.!?;])\s+", text_moore.strip()) if s.strip()]
     blocks: list[str] = []
     current = ""
     for sentence in sentences:
-        candidate = f"{current} {sentence}".strip() if current else sentence
-        if len(candidate) > _TTS_MAX_CHARS and current:
-            blocks.append(current)
-            current = sentence
-        else:
-            current = candidate
+        pieces = _hard_split(sentence) if len(sentence) > _TTS_MAX_CHARS else [sentence]
+        for piece in pieces:
+            candidate = f"{current} {piece}".strip() if current else piece
+            if len(candidate) > _TTS_MAX_CHARS and current:
+                blocks.append(current)
+                current = piece
+            else:
+                current = candidate
     if current:
         blocks.append(current)
     return blocks

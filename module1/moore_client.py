@@ -361,15 +361,22 @@ _MAX_CHUNK_CHARS = 200
 
 def _split_safe(text: str) -> list[str]:
     """Découpe `text` en fragments <= _MAX_CHUNK_CHARS, d'abord sur la ponctuation
-    forte (. ; : ! ?), puis sur les virgules si un fragment est encore trop long."""
+    forte (. ; : ! ?), puis sur les virgules si un fragment est encore trop long, et en
+    dernier recours sur les espaces (`_hard_split`) -- un tableau de donnees aplati par
+    l'extraction PDF peut n'avoir ni point-virgule ni virgule sur des milliers de
+    caracteres, ce que le service de traduction NLLB refuse (500) au lieu de tronquer
+    (meme defaut constate et corrige cote TTS, cf. `_hard_split`)."""
     chunks = [c.strip() for c in _SENTENCE_SPLIT_RE.split(text.strip()) if c.strip()]
     safe: list[str] = []
     for chunk in chunks:
         if len(chunk) <= _MAX_CHUNK_CHARS:
             safe.append(chunk)
             continue
-        sub_chunks = [c.strip() for c in _CLAUSE_SPLIT_RE.split(chunk) if c.strip()]
-        safe.extend(sub_chunks)
+        for sub in (c.strip() for c in _CLAUSE_SPLIT_RE.split(chunk) if c.strip()):
+            if len(sub) <= _MAX_CHUNK_CHARS:
+                safe.append(sub)
+            else:
+                safe.extend(_hard_split(sub, _MAX_CHUNK_CHARS))
     return safe
 
 

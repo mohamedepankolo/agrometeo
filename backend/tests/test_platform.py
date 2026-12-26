@@ -257,10 +257,10 @@ def test_unhandled_exception_returns_clean_json_500(client, monkeypatch):
     assert r.status_code == 500 and r.json() == {"detail": "Erreur interne du serveur."}
 
 
-def test_docs_gated_by_dev_tools(client):
-    # ENV=test (voir conftest) -> dev_tools actif -> doc interactive disponible, comme /dev/*.
-    # Hors dev/test (staging, prod), `app.main` construit le FastAPI sans docs_url/redoc_url/openapi_url :
-    # mêmes conditions que le routeur /dev (voir test_dev_tools_require_auth), jamais exposées en ligne.
+def test_docs_gated_by_own_setting(client):
+    # API_DOCS_ENABLED=true (voir conftest) -> doc interactive disponible. Indépendant de `dev_tools`
+    # (qui gouverne /dev/*, lui jamais exposé hors dev/test, voir test_dev_tools_require_auth) : la doc
+    # ne contient aucun secret, donc un déploiement non-dev peut l'activer explicitement sans rouvrir /dev/*.
     assert client.get("/docs").status_code == 200
     assert client.get("/openapi.json").status_code == 200
 

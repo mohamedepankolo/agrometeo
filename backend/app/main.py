@@ -29,6 +29,7 @@ from .routers import (
     platform,
     reference,
     reports,
+    tools,
 )
 from .seed import seed_reference_data
 
@@ -77,9 +78,11 @@ async def lifespan(app: FastAPI):
     yield
 
 
-# Doc interactive (Swagger/Redoc) et schéma OpenAPI : utiles en dev, mais une cartographie complète et
-# commentée de toute l'API n'a rien à faire accessible publiquement sans authentification une fois en ligne.
-_docs_enabled = get_settings().dev_tools
+# Doc interactive (Swagger/Redoc) et schéma OpenAPI : contrôlée par son propre réglage
+# (`api_docs_enabled`), pas par `dev_tools` -- la doc ne contient aucun secret (contrairement à
+# `/dev/*`), donc un déploiement non-dev peut l'activer explicitement, ex. pour que les
+# développeurs du back-office consultent les endpoints sans ouvrir `/dev/*`.
+_docs_enabled = get_settings().api_docs_enabled
 app = FastAPI(title="ANAM-BF - API de la plateforme agrométéo", description=DESCRIPTION, version="1.0.0",
               openapi_tags=TAGS, lifespan=lifespan,
               docs_url="/docs" if _docs_enabled else None,
@@ -135,7 +138,7 @@ async def security_headers(request: Request, call_next):
 
 
 _routers = [auth, me, platform, reference, bulletins, alerts, advisories, observations, forecasts, admin, backoffice,
-           partners, external_documents, reports]
+           partners, external_documents, reports, tools]
 if _settings.dev_tools:
     _routers.append(dev)
 for module in _routers:

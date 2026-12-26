@@ -14,6 +14,10 @@ class Settings(BaseSettings):
 
     env: str = "dev"  # dev | test | prod
     database_url: str = "sqlite:///./anam_dev.db"
+    # Indépendant de `dev_tools`/`is_prod` (cf. main.py) : la doc interactive ne contient aucun secret
+    # (contrairement à `/dev/*`), donc un déploiement non-dev peut choisir de l'activer explicitement
+    # (ex. pour les développeurs du back-office) sans rouvrir `/dev/*`.
+    api_docs_enabled: bool = False
 
     jwt_secret: str = ""
     data_encryption_key: str = ""  # chiffrement des secrets 2FA ; dérivé de jwt_secret si absent

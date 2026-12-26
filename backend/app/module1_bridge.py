@@ -116,3 +116,11 @@ def translate(text_fr: str, lang: str) -> str:
 
         return translate_long_fr_to_moore(text_fr)
     raise ValueError(lang)
+
+
+def transcribe_moore(audio_path: Path) -> str:
+    """Transcrit un audio en mooré vers du texte mooré (ASR CITADEL, service « parole »)."""
+    _load()
+    from moore_client import MooreClient
+
+    return MooreClient().asr_moore(audio_path)

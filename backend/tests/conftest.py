@@ -13,6 +13,7 @@ os.environ.update(
     VERIFICATION_RESEND_SECONDS="0",
     VERIFICATION_MAX_ATTEMPTS="3",
     STORAGE_DIR=str(Path(_TMP, "storage")),
+    API_DOCS_ENABLED="true",
 )
 
 import pyotp  # noqa: E402
@@ -79,6 +80,7 @@ def no_external_services(monkeypatch):
     monkeypatch.setattr(module1_bridge, "generate_bulletin_media", lambda pdf, out: _fake_media(out, "bulletin"))
     monkeypatch.setattr(module1_bridge, "generate_generic_bulletin_media", lambda narration, out: _fake_media(out, "bulletin"))
     monkeypatch.setattr(module1_bridge, "translate", lambda text, lang: f"[{lang}] {text}")
+    monkeypatch.setattr(module1_bridge, "transcribe_moore", lambda audio_path: "[transcription simulee]")
 
 
 @pytest.fixture

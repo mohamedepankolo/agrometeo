@@ -16,11 +16,15 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
 from .. import module1_bridge as bridge
-from ..rbac import require_permission
+from ..rbac import get_current_user, require_permission
 
 router = APIRouter(prefix="/tools", tags=["Outils (traduction / transcription)"])
 
 _auth = [Depends(require_permission("content:manage"))]
+# /translate est appele par l'app mobile pour traduire du contenu a la volee pour l'utilisateur
+# final (pas seulement par le staff) : connexion requise pour eviter qu'un appel anonyme depuis
+# Internet consomme le quota CITADEL, mais pas de permission de gestion de contenu particuliere.
+_any_user = [Depends(get_current_user)]
 
 
 class TranslateIn(BaseModel):
@@ -36,7 +40,7 @@ class TranscribeOut(BaseModel):
     transcription: str
 
 
-@router.post("/translate", response_model=TranslateOut, dependencies=_auth)
+@router.post("/translate", response_model=TranslateOut, dependencies=_any_user)
 def translate_text(body: TranslateIn):
     """Traduit un texte français libre vers l'anglais (MyMemory) ou le mooré (CITADEL/NLLB).
     Pas de limite pratique de longueur côté mooré : le texte est automatiquement découpé en

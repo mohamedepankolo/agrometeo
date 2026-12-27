@@ -28,8 +28,6 @@ from .models_content import Alert, Bulletin, MediaStatus, ZoneForecast
 from .scraping.types import DECADAIRE_TYPE
 
 log = logging.getLogger("backend.media")
-_MONTHS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
-             "septembre", "octobre", "novembre", "décembre"]
 _WORKERS = 2  # ffmpeg + services de traduction/synthèse externes : 2 générations au plus en parallèle
 _QUEUE: "queue.Queue[tuple]" = queue.Queue()
 _LOCK = threading.Lock()
@@ -145,17 +143,19 @@ def run_bulletin_media(bulletin_id: str) -> None:
 
 
 def run_zone_forecast_audio(zone_forecast_id: str, zone_name: str) -> None:
-    """Audio mooré "météo du point" (carte de l'app) : un seul texte composé des 4 indicateurs déjà
-    résumés (température, précipitations, humidité), une seule langue (mooré) -- contrairement à
-    `run_alert_media`/`run_bulletin_media` (3 langues, image+vidéo). `zone_name` est passé par
-    l'appelant plutôt que relu ici : `ZoneForecast` ne porte pas de relation vers `Zone`."""
+    """Audio mooré "météo du point" : un seul texte composé des indicateurs déjà résumés
+    (température, vent, humidité, pluie), une seule langue (mooré) -- contrairement à
+    `run_alert_media`/`run_bulletin_media` (3 langues, image+vidéo). Gabarit "Carte" fourni par
+    l'app (repris aussi pour "Accueil", structurellement identique -- un utilisateur y écoute la
+    météo de sa propre commune) : "À <commune>, il fait X degrés. Vent X km/h. Humidité X %.
+    Pluie prévue / Pas de pluie prévue." `zone_name` est passé par l'appelant plutôt que relu ici :
+    `ZoneForecast` ne porte pas de relation vers `Zone`."""
     def generate(zf: ZoneForecast) -> dict:
-        year, month, day = zf.forecast_date.split("-")
-        date_fr = f"{int(day)} {_MONTHS_FR[int(month) - 1]} {year}"
-        text_fr = (f"Prévisions météo pour {zone_name}, le {date_fr}. "
-                  f"Température entre {zf.temp_min_c:.0f} et {zf.temp_max_c:.0f} degrés. "
-                  f"Précipitations prévues : {zf.precip_total_mm:.0f} millimètres. "
-                  f"Humidité moyenne : {zf.humidity_mean_pct:.0f} pour cent.")
+        wind_kmh = zf.wind_speed_mean_ms * 3.6
+        pluie = "Pluie prévue." if zf.precip_total_mm >= 0.5 else "Pas de pluie prévue."
+        text_fr = (f"À {zone_name}, il fait {zf.temp_mean_c:.0f} degrés. "
+                  f"Vent {wind_kmh:.0f} kilomètres par heure. "
+                  f"Humidité {zf.humidity_mean_pct:.0f} pour cent. {pluie}")
         text_mos = bridge.translate(text_fr, "mos")
         out_path = storage.content_dir("zone_forecasts", zf.id) / "audio.wav"
         return {"audio": bridge.tts_moore(text_mos, out_path)}

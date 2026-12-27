@@ -118,14 +118,6 @@ def translate(text_fr: str, lang: str) -> str:
     raise ValueError(lang)
 
 
-def transcribe_moore(audio_path: Path) -> str:
-    """Transcrit un audio en mooré vers du texte mooré (ASR CITADEL, service « parole »)."""
-    _load()
-    from moore_client import MooreClient
-
-    return MooreClient().asr_moore(audio_path)
-
-
 def tts_moore(text_moore: str, out_path: Path) -> Path:
     """Synthese vocale d'un texte mooré (deja traduit) vers un fichier .wav. Gere en interne le
     decoupage pour les textes longs (cf. `moore_client.tts_moore_long`)."""

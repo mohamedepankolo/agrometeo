@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import observation_jobs
+from .. import observation_jobs, storage
 from ..config import get_settings
 from ..db import get_db
 from ..models import User
@@ -32,6 +32,7 @@ def _station_observation_out(obs: StationObservation, station_name: str) -> Stat
         temp_min_c=obs.temp_min_c, temp_max_c=obs.temp_max_c,
         humidity_min_pct=obs.humidity_min_pct, humidity_max_pct=obs.humidity_max_pct,
         rainfall_mm=obs.rainfall_mm,
+        audio_status=obs.audio_status, audio_url=storage.media_url(obs.audio_mos_path),
     )
 
 

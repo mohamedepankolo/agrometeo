@@ -648,3 +648,8 @@ class StationObservationOut(BaseModel):
     humidity_min_pct: float | None
     humidity_max_pct: float | None
     rainfall_mm: float | None
+    audio_status: MediaStatus = Field(description="Audio mooré \"météo du point\" : généré automatiquement "
+                                                   "à chaque import touchant ce relevé (aucun endpoint ne le "
+                                                   "déclenche à la demande) -- \"processing\" pendant la "
+                                                   "génération, \"ready\"/\"failed\" ensuite")
+    audio_url: str | None = Field(default=None, description="URL de l'audio mooré une fois audio_status=\"ready\"")

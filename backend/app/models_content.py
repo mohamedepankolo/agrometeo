@@ -426,3 +426,10 @@ class StationObservation(Base):
     rainfall_mm: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    # Audio mooré "météo du point" : même principe que ZoneForecast.audio_status (voir plus haut),
+    # régénéré à chaque import touchant cette observation -- température/pluviométrie/humidité
+    # pouvant arriver séparément (voir observation_jobs.ingest_file), le texte généré ne mentionne
+    # que ce qui est disponible au moment de la génération.
+    audio_status: Mapped[MediaStatus] = mapped_column(_enum(MediaStatus), default=MediaStatus.none)
+    audio_mos_path: Mapped[str | None] = mapped_column(String(255))
+    audio_error: Mapped[str | None] = mapped_column(String(500))

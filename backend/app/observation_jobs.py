@@ -12,8 +12,9 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import media_jobs
 from . import module2_bridge as bridge
-from .models_content import Station, StationObservation
+from .models_content import MediaStatus, Station, StationObservation
 
 _FIELD_BY_KIND = {
     "temperature": {"tmin": "temp_min_c", "tmax": "temp_max_c"},
@@ -72,12 +73,14 @@ def ingest_file(db: Session, path: Path) -> dict:
 
     created = updated = 0
     pending: dict[str, StationObservation] = {}  # station_id -> observation déjà vue DANS ce fichier
+    station_names: dict[str, str] = {}
     # (la session a autoflush=False (voir app/db.py) : un select() ne voit pas un `add()` du même
     # fichier pas encore flushé -- un doublon (ex. ligne dupliquée dans l'export) créerait donc un
     # 2e INSERT pour la même (station_id, observed_date) et ferait échouer la contrainte d'unicité
     # au commit, plutôt que de mettre à jour le même relevé)
     for record in records:
         station = _find_or_create_station(db, record)
+        station_names[station.id] = station.name
 
         obs = pending.get(station.id)
         if obs is None:
@@ -92,6 +95,12 @@ def ingest_file(db: Session, path: Path) -> dict:
         pending[station.id] = obs
         for source_key, column in fields.items():
             setattr(obs, column, record[source_key])
+        # Audio mooré "météo du point" : ce relevé vient de changer (nouvelle variable ou valeur
+        # mise à jour), l'éventuel audio déjà généré ne correspond plus -- à régénérer (déclenché
+        # après le commit, même principe que forecast_jobs._enqueue_audio_for_run).
+        obs.audio_status, obs.audio_mos_path, obs.audio_error = MediaStatus.processing, None, None
 
     db.commit()
+    for station_id, obs in pending.items():
+        media_jobs.run_station_observation_audio(obs.id, station_names[station_id])
     return {"kind": kind, "observed_date": date, "stations_created": created, "stations_updated": updated}

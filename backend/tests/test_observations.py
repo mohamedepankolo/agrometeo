@@ -346,6 +346,45 @@ def test_ingest_xlsx_backfills_external_id_on_station_known_only_by_name(client,
     assert station["station_kind"] == "ADCON"
 
 
+def test_ingest_generates_audio_for_touched_observations_automatically(client, staff, incoming):
+    """L'audio mooré "météo du point" n'est jamais déclenché à la demande : chaque ingestion
+    touchant un relevé le génère d'emblée pour ce relevé -- même principe que
+    test_forecast_ingest_generates_audio_for_all_zones_automatically (Module 3)."""
+    from app import media_jobs
+
+    _write_geojson(incoming / "exporttemp.geojson", {"tmin": 20.0, "tmax": 30.0}, "2026-10-08", STATIONS)
+    client.post("/observations/ingest", json={"filename": "exporttemp.geojson"}, headers=staff(Role.agent_anam))
+    media_jobs.wait_idle()
+
+    items = client.get("/observations", params={"observed_date": "2026-10-08"}).json()
+    assert len(items) == 2
+    for item in items:
+        assert item["audio_status"] == "ready"
+        assert item["audio_url"].endswith(".wav")
+
+
+def test_observation_reingest_retries_failed_audio(client, staff, incoming, monkeypatch):
+    """Aucun endpoint ne permet de relancer une génération audio échouée à la main (voir
+    models_content.py:StationObservation.audio_status) : une nouvelle ingestion touchant ce relevé
+    (ex. une autre variable le même jour) la redéclenche naturellement."""
+    from app import media_jobs, module1_bridge
+
+    monkeypatch.setattr(module1_bridge, "translate", lambda text, lang: (_ for _ in ()).throw(RuntimeError("CITADEL indisponible")))
+    _write_geojson(incoming / "exporttemp.geojson", {"tmin": 20.0, "tmax": 30.0}, "2026-10-08", STATIONS)
+    client.post("/observations/ingest", json={"filename": "exporttemp.geojson"}, headers=staff(Role.agent_anam))
+    media_jobs.wait_idle()
+    [obs] = client.get("/observations", params={"station_name": "Kaya-test"}).json()
+    assert obs["audio_status"] == "failed"
+
+    monkeypatch.setattr(module1_bridge, "translate", lambda text, lang: f"[{lang}] {text}")
+    _write_geojson(incoming / "exportrelhum.geojson", {"umin": 25.0, "umax": 60.0}, "2026-10-08", STATIONS)
+    client.post("/observations/ingest", json={"filename": "exportrelhum.geojson"}, headers=staff(Role.agent_anam))
+    media_jobs.wait_idle()
+    [obs] = client.get("/observations", params={"station_name": "Kaya-test"}).json()
+    assert obs["audio_status"] == "ready"
+    assert obs["audio_url"].endswith(".wav")
+
+
 def test_ingest_xlsx_rainfall(client, staff, incoming):
     _write_xlsx(incoming / "ExportRR_20261130.xlsx", _XLSX_RR_COLS, [
         ["200132W", "RR", 2026, 11, 30, 5, "Orodara-rr-test", -4.908670, 10.980888, "ADCON"],

@@ -24,7 +24,7 @@ import threading
 from . import module1_bridge as bridge
 from . import storage
 from .db import new_session
-from .models_content import Alert, Bulletin, MediaStatus, ZoneForecast
+from .models_content import Alert, Bulletin, MediaStatus, StationObservation, ZoneForecast
 from .scraping.types import DECADAIRE_TYPE
 
 log = logging.getLogger("backend.media")
@@ -74,6 +74,17 @@ def _store_zone_forecast_audio(row: ZoneForecast, result: dict) -> None:
 
 
 def _fail_zone_forecast_audio(row: ZoneForecast, exc: Exception) -> None:
+    row.audio_status = MediaStatus.failed
+    row.audio_error = f"{type(exc).__name__}: {exc}"[:500]
+
+
+def _store_station_observation_audio(row: StationObservation, result: dict) -> None:
+    row.audio_mos_path = storage.rel(result["audio"])
+    row.audio_status = MediaStatus.ready
+    row.audio_error = None
+
+
+def _fail_station_observation_audio(row: StationObservation, exc: Exception) -> None:
     row.audio_status = MediaStatus.failed
     row.audio_error = f"{type(exc).__name__}: {exc}"[:500]
 
@@ -162,3 +173,29 @@ def run_zone_forecast_audio(zone_forecast_id: str, zone_name: str) -> None:
 
     _enqueue(ZoneForecast, zone_forecast_id, generate,
              store=_store_zone_forecast_audio, fail=_fail_zone_forecast_audio)
+
+
+def run_station_observation_audio(observation_id: str, station_name: str) -> None:
+    """Audio mooré "météo du point" pour un relevé réel (Module 2) -- même principe que
+    `run_zone_forecast_audio` (Module 3), mais les valeurs peuvent être partiellement absentes
+    (température/pluviométrie/humidité importées séparément le même jour, voir
+    observation_jobs.ingest_file) : le texte ne mentionne que ce qui est disponible au moment de
+    la génération. `station_name` est passé par l'appelant plutôt que relu ici : `StationObservation`
+    ne porte pas de relation vers `Station`."""
+    def generate(obs: StationObservation) -> dict:
+        parts = []
+        if obs.temp_min_c is not None and obs.temp_max_c is not None:
+            parts.append(f"Température entre {obs.temp_min_c:.0f} et {obs.temp_max_c:.0f} degrés.")
+        if obs.humidity_min_pct is not None and obs.humidity_max_pct is not None:
+            parts.append(f"Humidité entre {obs.humidity_min_pct:.0f} et {obs.humidity_max_pct:.0f} pour cent.")
+        if obs.rainfall_mm is not None:
+            parts.append("Pas de pluie." if obs.rainfall_mm < 0.5
+                         else f"Pluie : {obs.rainfall_mm:.0f} millimètres.")
+        detail = " ".join(parts) if parts else "Aucune donnée disponible pour le moment."
+        text_fr = f"À {station_name}, le {obs.observed_date}. {detail}"
+        text_mos = bridge.translate(text_fr, "mos")
+        out_path = storage.content_dir("station_observations", obs.id) / "audio.wav"
+        return {"audio": bridge.tts_moore(text_mos, out_path)}
+
+    _enqueue(StationObservation, observation_id, generate,
+             store=_store_station_observation_audio, fail=_fail_station_observation_audio)

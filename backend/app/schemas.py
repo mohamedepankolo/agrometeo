@@ -108,10 +108,6 @@ class TwoFactorLoginRequest(BaseModel):
     code: str = Field(pattern=r"^\d{6}$")
 
 
-class TwoFactorEnableRequest(BaseModel):
-    code: str = Field(pattern=r"^\d{6}$")
-
-
 class RefreshRequest(BaseModel):
     refresh_token: str
 
@@ -125,18 +121,12 @@ class TokenPair(BaseModel):
 
 
 class LoginResponse(BaseModel):
-    """Trois cas exclusifs : jetons (connexion terminée), challenge 2FA, ou configuration 2FA à faire."""
+    """Deux cas exclusifs : jetons (connexion terminée), ou challenge 2FA (code reçu par e-mail,
+    sauf pour le compte technique d'automatisation, déjà configuré en TOTP)."""
 
     tokens: TokenPair | None = None
     requires_2fa: bool = False
     challenge_token: str | None = None
-    requires_2fa_setup: bool = False
-    setup_token: str | None = None
-
-
-class TwoFactorSetupResponse(BaseModel):
-    secret: str
-    otpauth_uri: str  # à afficher en QR code côté application
 
 
 class MessageResponse(BaseModel):

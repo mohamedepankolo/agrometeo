@@ -51,8 +51,6 @@ class Settings(BaseSettings):
     smtp_from_name: str = "ANAM"
     smtp_starttls: bool = True
 
-    totp_issuer: str = "ANAM"
-
     # Stockage des médias générés (PDF, images, audios, vidéos) et URL publique de l'API
     storage_dir: str = "./storage"
     public_base_url: str = ""  # ex. https://api.anam.bf ; vide = URLs relatives (/media/...)

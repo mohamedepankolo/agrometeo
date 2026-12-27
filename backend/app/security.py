@@ -97,23 +97,14 @@ def _fernet() -> Fernet:
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(key_material.encode()).digest()))
 
 
-def encrypt_secret(secret: str) -> str:
-    return _fernet().encrypt(secret.encode()).decode()
-
-
 def decrypt_secret(token: str) -> str:
+    """Déchiffre le secret TOTP du compte technique d'automatisation (seul compte encore en TOTP :
+    plus d'auto-inscription humaine, voir routers/auth.py). Pas d'`encrypt_secret` correspondant
+    côté API : un nouveau secret se configure directement en base, pas via un endpoint public."""
     try:
         return _fernet().decrypt(token.encode()).decode()
     except InvalidToken as exc:
         raise TokenError("secret 2FA illisible (clé de chiffrement modifiée ?)") from exc
-
-
-def new_totp_secret() -> str:
-    return pyotp.random_base32()
-
-
-def totp_uri(secret: str, account_name: str) -> str:
-    return pyotp.TOTP(secret).provisioning_uri(name=account_name, issuer_name=get_settings().totp_issuer)
 
 
 def check_totp(secret: str, code: str, last_step: int) -> int | None:

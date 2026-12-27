@@ -92,19 +92,6 @@ def get_current_user(
     return _load_user(db, creds.credentials, "access")
 
 
-def get_user_for_2fa_setup(
-    creds: HTTPAuthorizationCredentials | None = Depends(_bearer), db: Session = Depends(get_db)
-) -> User:
-    """Accepte un token d'accès normal OU le token restreint remis à la connexion d'un compte
-    dont le rôle impose la 2FA mais qui ne l'a pas encore configurée."""
-    if creds is None:
-        raise _unauthorized()
-    try:
-        return _load_user(db, creds.credentials, "access")
-    except HTTPException:
-        return _load_user(db, creds.credentials, "2fa_setup")
-
-
 def get_optional_user(
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer), db: Session = Depends(get_db)
 ) -> User | None:

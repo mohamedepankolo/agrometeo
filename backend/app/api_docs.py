@@ -7,7 +7,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from fastapi.routing import APIRoute
 
-from .rbac import ROLE_LABELS, ROLE_PERMISSIONS, get_current_user, get_optional_user, get_user_for_2fa_setup
+from .rbac import ROLE_LABELS, ROLE_PERMISSIONS, get_current_user, get_optional_user
 
 
 def _collect(dependant, found: list) -> None:
@@ -24,8 +24,6 @@ def access_of(route: APIRoute) -> str:
         if perm:
             roles = [ROLE_LABELS[r] for r, perms in ROLE_PERMISSIONS.items() if perm in perms]
             return f"Connexion requise, permission `{perm}` (rôles : {', '.join(roles)})."
-    if get_user_for_2fa_setup in calls:
-        return "Jeton d'accès, ou jeton de configuration 2FA reçu à la connexion."
     if get_current_user in calls:
         return "Connexion requise (tout utilisateur connecté)."
     if get_optional_user in calls:

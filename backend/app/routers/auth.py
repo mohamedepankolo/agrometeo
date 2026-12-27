@@ -13,7 +13,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..identifiers import classify_identifier
 from ..models import PasswordResetCode, RefreshSession, Role, TwoFactorCode, User, UserStatus, VerificationCode, utcnow
-from ..rbac import get_current_user, get_user_for_2fa_setup
+from ..rbac import get_current_user
 from ..schemas import (
     ForgotPasswordRequest,
     LoginRequest,
@@ -24,9 +24,7 @@ from ..schemas import (
     ResendRequest,
     ResetPasswordRequest,
     TokenPair,
-    TwoFactorEnableRequest,
     TwoFactorLoginRequest,
-    TwoFactorSetupResponse,
     VerifyRequest,
 )
 from ..security import (
@@ -36,11 +34,8 @@ from ..security import (
     create_jwt,
     decode_jwt,
     decrypt_secret,
-    encrypt_secret,
     hash_password,
     hash_token,
-    new_totp_secret,
-    totp_uri,
     verify_password,
 )
 
@@ -271,8 +266,9 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
 def two_factor_verify(body: TwoFactorLoginRequest, request: Request, db: Session = Depends(get_db)):
     """2e étape de connexion : échange le `challenge_token` + code contre les jetons.
 
-    Le code attendu dépend du compte : TOTP (appli d'authentification) pour un compte déjà
-    configuré ainsi, code reçu par e-mail sinon (cas par défaut pour les comptes humains)."""
+    Le code attendu dépend du compte : TOTP pour le compte technique d'automatisation (déjà
+    configuré ainsi en base, pas par un endpoint public), code reçu par e-mail pour tous les
+    comptes humains -- il n'existe plus de façon de passer de l'un à l'autre depuis l'API."""
     try:
         user_id = decode_jwt(body.challenge_token, "2fa")
     except TokenError:
@@ -303,42 +299,9 @@ def two_factor_verify(body: TwoFactorLoginRequest, request: Request, db: Session
             services.register_failure(db, user)
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Code 2FA incorrect ou expiré.")
         row.consumed = True
-        user.totp_enabled = True
 
     services.clear_failures(user)
     audit.info("connexion 2FA user=%s", user.id)
-    return services.issue_tokens(db, user, request)
-
-
-@router.post("/2fa/setup", response_model=TwoFactorSetupResponse)
-def two_factor_setup(user: User = Depends(get_user_for_2fa_setup), db: Session = Depends(get_db)):
-    """Génère un secret TOTP (à scanner en QR code dans une application d'authentification).
-    Opt-in explicite (ex. compte technique d'automatisation) : par défaut, un compte dont le rôle
-    exige la 2FA utilise directement un code par e-mail, sans configuration préalable."""
-    if user.totp_secret_enc:
-        raise HTTPException(status.HTTP_409_CONFLICT, "La 2FA TOTP est déjà configurée sur ce compte.")
-    secret = new_totp_secret()
-    user.totp_secret_enc = encrypt_secret(secret)
-    db.commit()
-    account = user.email or user.username or user.phone
-    return TwoFactorSetupResponse(secret=secret, otpauth_uri=totp_uri(secret, account))
-
-
-@router.post("/2fa/enable", response_model=TokenPair)
-def two_factor_enable(body: TwoFactorEnableRequest, request: Request,
-                      user: User = Depends(get_user_for_2fa_setup), db: Session = Depends(get_db)):
-    """Confirme la configuration avec un premier code, active la 2FA et ouvre la session."""
-    if not user.totp_secret_enc:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Appelez d'abord /auth/2fa/setup.")
-    services.ensure_not_locked(user)
-    step = check_totp(decrypt_secret(user.totp_secret_enc), body.code, user.totp_last_step)
-    if step is None:
-        services.register_failure(db, user)
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Code 2FA incorrect.")
-    user.totp_enabled = True
-    user.totp_last_step = step
-    services.clear_failures(user)
-    audit.info("2FA activée user=%s", user.id)
     return services.issue_tokens(db, user, request)
 
 

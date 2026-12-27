@@ -1,4 +1,3 @@
-import pyotp
 from sqlalchemy import func, select
 
 from app import notifications
@@ -98,15 +97,14 @@ def test_disable_user_revokes_sessions(client, make_user, session):
     assert client.post("/auth/login", json={"identifier": "a@anam.bf", "password": PASSWORD}).status_code == 403
 
 
-def test_reset_two_factor(client, make_user, session):
-    """Un compte ayant opté pour TOTP (téléphone perdu, etc.) retombe sur le code par e-mail une
-    fois sa 2FA réinitialisée par un administrateur -- pas besoin de reconfigurer quoi que ce soit."""
+def test_reset_two_factor(client, make_user, session, db):
+    """Un compte en TOTP (le compte technique d'automatisation, le seul encore concerné depuis que
+    l'auto-inscription TOTP humaine a été retirée -- configuré ici directement en base, pas via
+    l'API) retombe sur le code par e-mail une fois sa 2FA réinitialisée par un administrateur."""
     make_user(Role.administrateur, email="admin@anam.bf")
     agent = make_user(Role.agent_anam, email="agent@anam.bf")
-    tokens = session.login("agent@anam.bf")  # code par e-mail (cas par défaut)
-    h_agent = {"Authorization": f"Bearer {tokens['access_token']}"}
-    secret = client.post("/auth/2fa/setup", headers=h_agent).json()["secret"]
-    client.post("/auth/2fa/enable", headers=h_agent, json={"code": pyotp.TOTP(secret).at(session.clock.t)})
+    agent.totp_enabled, agent.totp_secret_enc = True, "secret-totp-chiffre-peu-importe-ici"
+    db.commit()
     r = client.post("/auth/login", json={"identifier": "agent@anam.bf", "password": PASSWORD}).json()
     assert r["requires_2fa"]
 

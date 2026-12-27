@@ -22,10 +22,10 @@ def test_create_report_requires_auth(client):
     assert client.post("/reports", data={"type": "flood", "severity": "moderate", "commune": "Kaya"}).status_code == 401
 
 
-def test_grand_public_cannot_create_report(client, make_user, session):
+def test_grand_public_can_create_report(client, make_user, session):
     make_user(Role.grand_public, email="public@anam.bf")
     h = session.headers("public@anam.bf")
-    assert _new_report(client, h).status_code == 403
+    assert _new_report(client, h).status_code == 201
 
 
 def test_observer_creates_report_without_photo(client, staff):

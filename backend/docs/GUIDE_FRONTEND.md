@@ -231,7 +231,7 @@ Détails complets (format des fichiers WRF, calculs, limites) : `module3/README.
 
 | Rôle | Peut |
 |---|---|
-| `grand_public` | Consulter les contenus publiés |
+| `grand_public` | Consulter les contenus publiés ; signaler un événement de terrain |
 | `observateur` | + saisir des observations de terrain |
 | `responsable_communal` | + consulter tableau de bord et statistiques |
 | `agent_anam` | + créer/modifier/publier/diffuser bulletins, alertes, avis ; consulter les comptes ; importer des prévisions |

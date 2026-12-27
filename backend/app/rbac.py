@@ -58,7 +58,7 @@ ROLE_LABELS = {
 }
 
 ROLE_PERMISSIONS: dict[Role, set[str]] = {
-    Role.grand_public: {"content:read"},
+    Role.grand_public: {"content:read", "reports:create"},
     Role.observateur: {"content:read", "observations:write", "reports:create"},
     Role.responsable_communal: {"content:read", "stats:read", "reports:create"},
     Role.agent_anam: {"content:read", "content:manage", "content:publish", "observations:write", "stats:read",

@@ -1,5 +1,5 @@
-"""tools.py — traduction et transcription mooré à la demande, pour un texte ou un audio
-quelconque (pas liés à une entité de contenu existante, contrairement à `POST
+"""tools.py — traduction, synthèse vocale et transcription mooré à la demande, pour un texte ou
+un audio quelconque (pas liés à une entité de contenu existante, contrairement à `POST
 /advisories/{id}/translate` ou `/reference/prevention/{id}/translate`).
 
 Les identifiants CITADEL (compte de traduction, jeton du service parole) restent côté serveur
@@ -9,11 +9,14 @@ ou à l'app mobile."""
 from __future__ import annotations
 
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from .. import module1_bridge as bridge
 from ..rbac import get_current_user, require_permission
@@ -40,6 +43,10 @@ class TranscribeOut(BaseModel):
     transcription: str
 
 
+class TtsIn(BaseModel):
+    text: str = Field(min_length=1, max_length=20000, description="Texte déjà en mooré (pas du français).")
+
+
 @router.post("/translate", response_model=TranslateOut, dependencies=_any_user)
 def translate_text(body: TranslateIn):
     """Traduit un texte français libre vers l'anglais (MyMemory) ou le mooré (CITADEL/NLLB).
@@ -50,6 +57,21 @@ def translate_text(body: TranslateIn):
         return {"translation": bridge.translate(body.text, body.target_lang)}
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Service de traduction indisponible : {exc}") from None
+
+
+@router.post("/tts", dependencies=_any_user, response_class=FileResponse)
+def tts_text(body: TtsIn):
+    """Synthèse vocale d'un texte déjà en mooré -> fichier audio .wav (CITADEL, service
+    « parole »). Pour du français, appeler d'abord /tools/translate (target_lang=mos) : ce
+    endpoint ne traduit pas, il attend du mooré en entrée."""
+    tmp_path = Path(tempfile.gettempdir()) / f"tts_{uuid.uuid4().hex}.wav"
+    try:
+        bridge.tts_moore(body.text, tmp_path)
+    except Exception as exc:  # noqa: BLE001
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Service de synthèse vocale indisponible : {exc}") from None
+    return FileResponse(tmp_path, media_type="audio/wav", filename="tts.wav",
+                         background=BackgroundTask(tmp_path.unlink, missing_ok=True))
 
 
 @router.post("/transcribe", response_model=TranscribeOut, dependencies=_auth)

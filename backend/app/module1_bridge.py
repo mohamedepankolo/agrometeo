@@ -124,3 +124,12 @@ def transcribe_moore(audio_path: Path) -> str:
     from moore_client import MooreClient
 
     return MooreClient().asr_moore(audio_path)
+
+
+def tts_moore(text_moore: str, out_path: Path) -> Path:
+    """Synthese vocale d'un texte mooré (deja traduit) vers un fichier .wav. Gere en interne le
+    decoupage pour les textes longs (cf. `moore_client.tts_moore_long`)."""
+    _load()
+    from moore_client import tts_moore_long
+
+    return tts_moore_long(text_moore, out_path=out_path)

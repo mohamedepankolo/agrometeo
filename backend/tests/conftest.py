@@ -82,6 +82,12 @@ def no_external_services(monkeypatch):
     monkeypatch.setattr(module1_bridge, "translate", lambda text, lang: f"[{lang}] {text}")
     monkeypatch.setattr(module1_bridge, "transcribe_moore", lambda audio_path: "[transcription simulee]")
 
+    def _fake_tts(text, out_path):
+        Path(out_path).write_bytes(b"FAKE-WAV")
+        return Path(out_path)
+
+    monkeypatch.setattr(module1_bridge, "tts_moore", _fake_tts)
+
 
 @pytest.fixture
 def client():

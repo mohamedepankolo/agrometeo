@@ -375,6 +375,13 @@ class ZoneForecast(Base):
     # que le fichier source existe encore dans wrf_incoming_dir, cf. module3/README.md.
     extended: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Audio mooré "météo du point" (carte de l'app) : généré automatiquement pour les 351 zones à
+    # chaque ingestion (voir forecast_jobs.run_forecast_ingest) -- aucun endpoint ne déclenche cette
+    # génération à la demande, l'app ne fait que lire `audio_url` (GET /forecasts, public, comme le
+    # reste des prévisions) une fois `audio_status == "ready"`.
+    audio_status: Mapped[MediaStatus] = mapped_column(_enum(MediaStatus), default=MediaStatus.none)
+    audio_mos_path: Mapped[str | None] = mapped_column(String(255))
+    audio_error: Mapped[str | None] = mapped_column(String(500))
 
 
 # ============================================================== Module 2 : observations de stations (GeoJSON)

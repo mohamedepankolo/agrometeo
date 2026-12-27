@@ -24,10 +24,12 @@ import threading
 from . import module1_bridge as bridge
 from . import storage
 from .db import new_session
-from .models_content import Alert, Bulletin, MediaStatus
+from .models_content import Alert, Bulletin, MediaStatus, ZoneForecast
 from .scraping.types import DECADAIRE_TYPE
 
 log = logging.getLogger("backend.media")
+_MONTHS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
+             "septembre", "octobre", "novembre", "décembre"]
 _WORKERS = 2  # ffmpeg + services de traduction/synthèse externes : 2 générations au plus en parallèle
 _QUEUE: "queue.Queue[tuple]" = queue.Queue()
 _LOCK = threading.Lock()
@@ -36,12 +38,12 @@ _IDLE = threading.Event()
 _IDLE.set()
 
 
-def _enqueue(model, content_id: str, generate) -> None:
+def _enqueue(model, content_id: str, generate, store=None, fail=None) -> None:
     global _PENDING
     with _LOCK:
         _PENDING += 1
         _IDLE.clear()
-    _QUEUE.put((model, content_id, generate))
+    _QUEUE.put((model, content_id, generate, store or _store_result, fail or _fail_result))
 
 
 def wait_idle(timeout: float = 5.0) -> bool:
@@ -62,7 +64,23 @@ def _store_result(row, result: dict) -> None:
     row.media_error = ("Langues non générées : " + " ; ".join(f"{lang} ({why})" for lang, why in skipped.items()))[:500] if skipped else None
 
 
-def _run_one(model, content_id: str, generate) -> None:
+def _fail_result(row, exc: Exception) -> None:
+    row.media_status = MediaStatus.failed
+    row.media_error = f"{type(exc).__name__}: {exc}"[:500]
+
+
+def _store_zone_forecast_audio(row: ZoneForecast, result: dict) -> None:
+    row.audio_mos_path = storage.rel(result["audio"])
+    row.audio_status = MediaStatus.ready
+    row.audio_error = None
+
+
+def _fail_zone_forecast_audio(row: ZoneForecast, exc: Exception) -> None:
+    row.audio_status = MediaStatus.failed
+    row.audio_error = f"{type(exc).__name__}: {exc}"[:500]
+
+
+def _run_one(model, content_id: str, generate, store, fail) -> None:
     db = new_session()
     try:
         row = db.get(model, content_id)
@@ -70,11 +88,10 @@ def _run_one(model, content_id: str, generate) -> None:
             return
         try:
             result = generate(row)
-            _store_result(row, result)
+            store(row, result)
         except Exception as exc:  # noqa: BLE001 — l'erreur est rapportée au client, pas perdue
             log.exception("génération des médias échouée (%s %s)", model.__tablename__, content_id)
-            row.media_status = MediaStatus.failed
-            row.media_error = f"{type(exc).__name__}: {exc}"[:500]
+            fail(row, exc)
         db.commit()
     finally:
         db.close()
@@ -83,9 +100,9 @@ def _run_one(model, content_id: str, generate) -> None:
 def _worker_loop() -> None:
     global _PENDING
     while True:
-        model, content_id, generate = _QUEUE.get()
+        model, content_id, generate, store, fail = _QUEUE.get()
         try:
-            _run_one(model, content_id, generate)
+            _run_one(model, content_id, generate, store, fail)
         except Exception:  # noqa: BLE001 — un worker ne doit jamais s'arrêter sur une erreur
             log.exception("erreur inattendue dans le worker de génération média")
         finally:
@@ -125,3 +142,23 @@ def run_bulletin_media(bulletin_id: str) -> None:
         return bridge.generate_generic_bulletin_media(narration_fr, out_dir)
 
     _enqueue(Bulletin, bulletin_id, generate)
+
+
+def run_zone_forecast_audio(zone_forecast_id: str, zone_name: str) -> None:
+    """Audio mooré "météo du point" (carte de l'app) : un seul texte composé des 4 indicateurs déjà
+    résumés (température, précipitations, humidité), une seule langue (mooré) -- contrairement à
+    `run_alert_media`/`run_bulletin_media` (3 langues, image+vidéo). `zone_name` est passé par
+    l'appelant plutôt que relu ici : `ZoneForecast` ne porte pas de relation vers `Zone`."""
+    def generate(zf: ZoneForecast) -> dict:
+        year, month, day = zf.forecast_date.split("-")
+        date_fr = f"{int(day)} {_MONTHS_FR[int(month) - 1]} {year}"
+        text_fr = (f"Prévisions météo pour {zone_name}, le {date_fr}. "
+                  f"Température entre {zf.temp_min_c:.0f} et {zf.temp_max_c:.0f} degrés. "
+                  f"Précipitations prévues : {zf.precip_total_mm:.0f} millimètres. "
+                  f"Humidité moyenne : {zf.humidity_mean_pct:.0f} pour cent.")
+        text_mos = bridge.translate(text_fr, "mos")
+        out_path = storage.content_dir("zone_forecasts", zf.id) / "audio.wav"
+        return {"audio": bridge.tts_moore(text_mos, out_path)}
+
+    _enqueue(ZoneForecast, zone_forecast_id, generate,
+             store=_store_zone_forecast_audio, fail=_fail_zone_forecast_audio)

@@ -578,3 +578,38 @@ def test_raw_variable_rejects_webgis_run(client, staff, wrf_webgis_run, pilot_zo
                    params={"run_id": run_id, "zone_id": pilot_zone.id, "variable": "T2"})
     assert r.status_code == 409
     assert "WEBGIS" in r.json()["detail"]
+
+
+def test_forecast_ingest_generates_audio_for_all_zones_automatically(client, staff, wrf_file, pilot_zone, other_zone):
+    """L'audio mooré "météo du point" n'est plus généré à la demande : une ingestion le déclenche
+    d'emblée pour toutes ses zones (ici pilot_zone ET other_zone), sans qu'aucun appareil n'ait
+    jamais appelé POST /forecasts/audio. Lecture publique (GET /forecasts), sans connexion."""
+    from app import media_jobs
+
+    client.post("/forecasts/ingest", json={"filename": wrf_file}, headers=staff(Role.agent_anam))
+    media_jobs.wait_idle()
+
+    items = client.get("/forecasts").json()
+    assert len(items) == 2
+    for item in items:
+        assert item["audio_status"] == "ready"
+        assert item["audio_url"].endswith(".wav")
+
+
+def test_forecast_reingest_retries_failed_audio(client, staff, wrf_webgis_run, pilot_zone, monkeypatch):
+    """Aucun endpoint ne permet de relancer une génération audio échouée à la main (voir
+    models_content.py:ZoneForecast.audio_status) : une réingestion (même date, "le run le plus
+    récent gagne") la redéclenche naturellement, comme pour les autres indicateurs recalculés."""
+    from app import media_jobs, module1_bridge
+
+    monkeypatch.setattr(module1_bridge, "translate", lambda text, lang: (_ for _ in ()).throw(RuntimeError("CITADEL indisponible")))
+    client.post("/forecasts/ingest", json={"filename": wrf_webgis_run}, headers=staff(Role.agent_anam))
+    media_jobs.wait_idle()  # généré automatiquement par l'ingestion, mais échoue (translate cassé)
+    assert client.get("/forecasts", params={"zone_id": pilot_zone.id}).json()[0]["audio_status"] == "failed"
+
+    monkeypatch.setattr(module1_bridge, "translate", lambda text, lang: f"[{lang}] {text}")
+    client.post("/forecasts/ingest", json={"filename": wrf_webgis_run}, headers=staff(Role.agent_anam))
+    media_jobs.wait_idle()
+    item = client.get("/forecasts", params={"zone_id": pilot_zone.id}).json()[0]
+    assert item["audio_status"] == "ready"
+    assert item["audio_url"].endswith(".wav")

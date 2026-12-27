@@ -13,6 +13,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from . import media_jobs
 from . import module3_bridge as bridge
 from .config import get_settings
 from .db import new_session
@@ -48,8 +49,22 @@ def run_forecast_ingest(run_id: str) -> None:
             run.error = f"{type(exc).__name__}: {exc}"[:500]
         run.finished_at = utcnow()
         db.commit()
+        if run.status == MediaStatus.ready:
+            _enqueue_audio_for_run(db, run.id)
     finally:
         db.close()
+
+
+def _enqueue_audio_for_run(db, run_id: str) -> None:
+    """Audio mooré "météo du point" (carte de l'app), pour chaque zone de ce run -- généré d'emblée
+    pour toutes les zones (jusqu'à 351), aucun endpoint ne le déclenche à la demande : l'app lit
+    directement `audio_url` une fois prêt (`GET /forecasts`, public), même pour un utilisateur non
+    connecté. `_enqueue` (media_jobs.py) est non bloquant : ce qui suit ne fait qu'empiler jusqu'à
+    351 tâches sur la file à 2 workers dédiés, sans attendre qu'elles tournent."""
+    rows = db.execute(select(ZoneForecast.id, Zone.name).join(Zone, Zone.id == ZoneForecast.zone_id)
+                      .where(ZoneForecast.run_id == run_id)).all()
+    for zone_forecast_id, zone_name in rows:
+        media_jobs.run_zone_forecast_audio(zone_forecast_id, zone_name)
 
 
 def _resolve_source(settings, source_file: str) -> Path | list[Path]:
@@ -106,6 +121,10 @@ def _ingest(db, run: ForecastRun) -> None:
         row.wind_speed_max_ms = summary["wind_speed_max_ms"]
         row.humidity_mean_pct = summary["humidity_mean_pct"]
         row.extended = summary.get("extended") or None
+        # Les indicateurs ont pu changer (re-ingestion d'une même date -- "le run le plus récent
+        # gagne", voir POST /forecasts/ingest) : l'éventuel audio déjà généré pour cette ligne ne
+        # correspond plus, à regénérer (déclenché après le commit, voir _enqueue_audio_for_run).
+        row.audio_status, row.audio_mos_path, row.audio_error = MediaStatus.processing, None, None
         if existing is None:
             db.add(row)
         done += 1

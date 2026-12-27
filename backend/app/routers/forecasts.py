@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import forecast_jobs, module3_bridge as bridge
+from .. import forecast_jobs, module3_bridge as bridge, storage
 from ..config import get_settings
 from ..db import get_db
 from ..models import User
@@ -54,6 +54,7 @@ def _zone_forecast_out(zf: ZoneForecast, zone_name: str, fields: str) -> ZoneFor
         precip_total_mm=zf.precip_total_mm, wind_speed_mean_ms=zf.wind_speed_mean_ms,
         wind_speed_max_ms=zf.wind_speed_max_ms, humidity_mean_pct=zf.humidity_mean_pct,
         extended=zf.extended if fields == "extended" else None,
+        audio_status=zf.audio_status, audio_url=storage.media_url(zf.audio_mos_path),
     )
 
 

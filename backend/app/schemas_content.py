@@ -578,6 +578,10 @@ class ZoneForecastOut(BaseModel):
     humidity_mean_pct: float
     extended: dict[str, float] | None = Field(description="Variables étendues (nébulosité, rayonnement, "
                                                            "sol...) ; absent si non calculées pour cette ligne")
+    audio_status: MediaStatus = Field(description="Audio mooré \"météo du point\" : généré automatiquement "
+                                                   "à l'ingestion (aucun endpoint ne le déclenche à la demande) -- "
+                                                   "\"processing\" pendant la génération, \"ready\"/\"failed\" ensuite")
+    audio_url: str | None = Field(default=None, description="URL de l'audio mooré une fois audio_status=\"ready\"")
 
 
 class WrfVariableOut(BaseModel):

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .. import diffusion, media_jobs, storage
 from ..content_views import external_document_out
-from ..db import get_db
+from ..db import get_db, new_session
 from ..models import User, utcnow
 from ..models_content import Bulletin, ContentStatus, ExternalDocument, ExternalDocumentStatus, MediaStatus, Partner
 from ..rbac import require_permission
@@ -124,13 +124,25 @@ def ingest_external_document(
         doc.promoted_bulletin_id = bulletin.id
         doc.status = ExternalDocumentStatus.promoted
         db.commit()
-        background.add_task(media_jobs.run_bulletin_media, bulletin.id)
         # Même diffusion qu'une publication manuelle au back-office (voir publish_bulletin) : push/
         # email/WhatsApp selon `diffusion.auto_broadcast`/`diffusion.channels` -- pas de SMS pour les
-        # bulletins (réservé aux alertes, payant), ni manuellement ni ici.
+        # bulletins (réservé aux alertes, payant), ni manuellement ni ici. Déclenchée seulement une
+        # fois la génération média terminée (voir `on_done` ci-dessous) : `bulletin.texts` (narration
+        # en/mos) n'est rempli qu'à ce moment-là -- diffuser avant produirait un e-mail vide pour les
+        # destinataires en anglais/mooré (`_bulletin_sections` retombe sur `content.texts[lang]` pour
+        # ces langues, `publish_bulletin` l'évite en bloquant tant que `media_status == processing`,
+        # mais cette route-ci publie et diffuse en une seule étape, sans ce délai).
+        bulletin_id, user_id = bulletin.id, user.id
+        on_done = None
         if bool((get_setting(db, "diffusion.auto_broadcast") or {}).get("bulletin")):
-            row = diffusion.create_broadcast(db, "bulletin", bulletin.id, user.id, "auto")
-            background.add_task(diffusion.run_broadcast, row.id)
+            def on_done(bulletin_id=bulletin_id, user_id=user_id) -> None:
+                db2 = new_session()
+                try:
+                    row = diffusion.create_broadcast(db2, "bulletin", bulletin_id, user_id, "auto")
+                    diffusion.run_broadcast(row.id)
+                finally:
+                    db2.close()
+        background.add_task(media_jobs.run_bulletin_media, bulletin.id, on_done)
     else:
         db.commit()
 

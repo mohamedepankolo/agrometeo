@@ -225,10 +225,15 @@ def test_ingest_speakable_type_promotes_a_bulletin(client, staff):
 def test_ingest_speakable_type_triggers_broadcast_like_manual_publish(client, staff):
     """Même diffusion (push/email/WhatsApp, selon `diffusion.auto_broadcast`/`diffusion.channels`)
     qu'un bulletin publié manuellement au back-office avec `broadcast=True` -- voir publish_bulletin
-    dans app/routers/bulletins.py. Pas de SMS pour les bulletins (réservé aux alertes, payant)."""
+    dans app/routers/bulletins.py. Pas de SMS pour les bulletins (réservé aux alertes, payant).
+    La diffusion n'est déclenchée qu'une fois la génération média terminée (voir
+    media_jobs.run_bulletin_media/on_done) : sans ça, un destinataire en anglais/mooré recevrait un
+    e-mail vide (`bulletin.texts` pas encore rempli) -- d'où le `wait_idle()` ici, nécessaire
+    seulement depuis ce correctif (avant, la diffusion partait avant même la génération)."""
     r = _ingest(client, staff, source_type="bulletin-quotidien", content=QUOTIDIEN_PDF)
     assert r.status_code == 201, r.text
     bulletin_id = r.json()["promoted_bulletin_id"]
+    media_jobs.wait_idle()
 
     broadcasts = client.get("/backoffice/broadcasts", headers=staff(),
                             params={"content_type": "bulletin", "content_id": bulletin_id}).json()

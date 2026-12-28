@@ -36,12 +36,12 @@ _IDLE = threading.Event()
 _IDLE.set()
 
 
-def _enqueue(model, content_id: str, generate, store=None, fail=None) -> None:
+def _enqueue(model, content_id: str, generate, store=None, fail=None, on_done=None) -> None:
     global _PENDING
     with _LOCK:
         _PENDING += 1
         _IDLE.clear()
-    _QUEUE.put((model, content_id, generate, store or _store_result, fail or _fail_result))
+    _QUEUE.put((model, content_id, generate, store or _store_result, fail or _fail_result, on_done))
 
 
 def wait_idle(timeout: float = 5.0) -> bool:
@@ -89,7 +89,7 @@ def _fail_station_observation_audio(row: StationObservation, exc: Exception) -> 
     row.audio_error = f"{type(exc).__name__}: {exc}"[:500]
 
 
-def _run_one(model, content_id: str, generate, store, fail) -> None:
+def _run_one(model, content_id: str, generate, store, fail, on_done=None) -> None:
     db = new_session()
     try:
         row = db.get(model, content_id)
@@ -104,14 +104,19 @@ def _run_one(model, content_id: str, generate, store, fail) -> None:
         db.commit()
     finally:
         db.close()
+    if on_done:
+        try:
+            on_done()
+        except Exception:  # noqa: BLE001 — un échec du callback ne doit pas invalider la génération déjà faite
+            log.exception("callback de fin de génération média échoué (%s %s)", model.__tablename__, content_id)
 
 
 def _worker_loop() -> None:
     global _PENDING
     while True:
-        model, content_id, generate, store, fail = _QUEUE.get()
+        model, content_id, generate, store, fail, on_done = _QUEUE.get()
         try:
-            _run_one(model, content_id, generate, store, fail)
+            _run_one(model, content_id, generate, store, fail, on_done)
         except Exception:  # noqa: BLE001 — un worker ne doit jamais s'arrêter sur une erreur
             log.exception("erreur inattendue dans le worker de génération média")
         finally:
@@ -135,11 +140,16 @@ def run_alert_media(alert_id: str) -> None:
     _enqueue(Alert, alert_id, generate)
 
 
-def run_bulletin_media(bulletin_id: str) -> None:
+def run_bulletin_media(bulletin_id: str, on_done=None) -> None:
     """Décadaire format RECLIM (upload manuel back-office) : pipeline riche existant (cartes
     extraites du PDF). Décadaire format public (scraper, voir parsers/decadaire_public.py) et les
     autres types parlables (quotidien, hebdomadaire, ...) : pipeline générique, image fixe, à partir
-    de `parsed.narration_fr` -- un type "rapport" (non parlable) n'appelle jamais cette fonction."""
+    de `parsed.narration_fr` -- un type "rapport" (non parlable) n'appelle jamais cette fonction.
+    `on_done`, si fourni, est appelé une fois la génération terminée (succès ou échec) -- sert à
+    déclencher la diffusion automatique seulement une fois `texts` rempli (voir
+    external_documents.py : diffuser avant que ce job ne termine enverrait un e-mail vide aux
+    destinataires en anglais/mooré, `_bulletin_sections` retombant alors sur `content.texts[lang]`,
+    encore vide à ce moment-là)."""
     def generate(bulletin: Bulletin):
         out_dir = storage.content_dir("bulletins", bulletin.id) / "media"
         shutil.rmtree(out_dir, ignore_errors=True)
@@ -150,7 +160,7 @@ def run_bulletin_media(bulletin_id: str) -> None:
         narration_fr = (bulletin.parsed or {}).get("narration_fr") or ""
         return bridge.generate_generic_bulletin_media(narration_fr, out_dir)
 
-    _enqueue(Bulletin, bulletin_id, generate)
+    _enqueue(Bulletin, bulletin_id, generate, on_done=on_done)
 
 
 def run_zone_forecast_audio(zone_forecast_id: str, zone_name: str) -> None:

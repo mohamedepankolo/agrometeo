@@ -89,19 +89,24 @@ def extract_text(pdf_path: str | Path) -> str:
 
 
 def extract_bulletin_images(pdf_path: str | Path, out_dir: str | Path | None = None,
-                            resolution: int = 200) -> dict[str, Path]:
-    """F1.4 : extrait du bulletin les 2 cartes (observé + prévisions) et le logo
-    ANAM/météo Burkina en 3 fichiers séparés, en rognant le rendu de la page 1
-    aux coordonnées des images embarquées.
+                            resolution: int = 200, expect_observed: bool = True) -> dict[str, Path]:
+    """F1.4 : extrait du bulletin la/les carte(s) (observé + prévisions, ou prévisions
+    seule) et le logo ANAM/météo Burkina en fichiers séparés, en rognant le rendu de la
+    page 1 aux coordonnées des images embarquées.
 
-    Heuristique (constatée sur les bulletins RECLIM) : les 2 plus grandes images
-    de la page sont les cartes, triées par position verticale (la plus haute =
-    section "temps observé", la plus basse = section "prévisions") ; parmi les
-    images restantes, nettement plus petites, la plus haute sur la page est le
-    logo (cartouche en haut de page)."""
+    Heuristique (constatée sur les bulletins RECLIM) : les 2 plus grandes images de la
+    page sont les cartes, triées par position verticale (la plus haute = section "temps
+    observé", la plus basse = section "prévisions") ; parmi les images restantes,
+    nettement plus petites, la plus haute sur la page est le logo (cartouche en haut de
+    page). `expect_observed=False` (ex. édition 18h du bulletin-quotidien, sans section
+    "temps observé" : une seule vraie carte sur la page) : seule la plus grande image est
+    retenue comme "carte_prevision" -- avec `expect_observed=True`, la 2e plus grande
+    serait en réalité le bandeau d'en-tête ANAM, pas une carte (vérifié sur un vrai
+    bulletin 18h : `extract_bulletin_images` prenait alors le bandeau pour "carte_observee")."""
     pdf_path = Path(pdf_path)
     out_dir = Path(out_dir) if out_dir else pdf_path.parent
     stem = pdf_path.stem
+    n_maps = 2 if expect_observed else 1
 
     with pdfplumber.open(pdf_path) as pdf:
         page = pdf.pages[0]
@@ -109,10 +114,10 @@ def extract_bulletin_images(pdf_path: str | Path, out_dir: str | Path | None = N
         scale = resolution / 72
 
         images = sorted(page.images, key=lambda im: (im["x1"] - im["x0"]) * (im["y1"] - im["y0"]), reverse=True)
-        if len(images) < 2:
-            raise ValueError(f"Moins de 2 images trouvées sur la page 1 de {pdf_path.name}.")
-        maps = sorted(images[:2], key=lambda im: im["top"])
-        others = images[2:]
+        if len(images) < n_maps:
+            raise ValueError(f"Moins de {n_maps} image(s) trouvée(s) sur la page 1 de {pdf_path.name}.")
+        maps = sorted(images[:n_maps], key=lambda im: im["top"])
+        others = images[n_maps:]
 
         def _crop(img: dict, out_name: str) -> Path:
             box = (img["x0"] * scale, img["top"] * scale, img["x1"] * scale, img["bottom"] * scale)
@@ -120,10 +125,13 @@ def extract_bulletin_images(pdf_path: str | Path, out_dir: str | Path | None = N
             rendered.original.crop(box).save(out_path)
             return out_path
 
-        result = {
-            "carte_observee": _crop(maps[0], f"{stem}_carte_observee.png"),
-            "carte_prevision": _crop(maps[1], f"{stem}_carte_prevision.png"),
-        }
+        if expect_observed:
+            result = {
+                "carte_observee": _crop(maps[0], f"{stem}_carte_observee.png"),
+                "carte_prevision": _crop(maps[1], f"{stem}_carte_prevision.png"),
+            }
+        else:
+            result = {"carte_prevision": _crop(maps[0], f"{stem}_carte_prevision.png")}
         if others:
             logo_img = min(others, key=lambda im: im["top"])
             result["logo"] = _crop(logo_img, f"{stem}_logo.png")

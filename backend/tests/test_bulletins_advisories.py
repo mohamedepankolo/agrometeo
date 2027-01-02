@@ -95,6 +95,41 @@ def test_bulletin_quotidien_valid_until_is_24h_after_issue_other_types_null(clie
     assert decadaire["valid_until"] is None
 
 
+def test_bulletin_quotidien_uses_rich_media_pipeline_not_generic(client, staff, monkeypatch):
+    """F1.4 : le quotidien doit utiliser les cartes réelles du PDF (comme le décadaire RECLIM),
+    pas l'image fixe du pipeline générique -- voir module1_bridge.generate_quotidien_bulletin_media."""
+    from app import module1_bridge
+
+    calls = []
+
+    def spy(pdf_path, date_text, observed, forecast, out_dir):
+        calls.append((pdf_path, date_text, observed, forecast))
+        from conftest import _fake_media
+        return _fake_media(out_dir, "bulletin")
+
+    monkeypatch.setattr(module1_bridge, "generate_quotidien_bulletin_media", spy)
+
+    def generic_spy(narration, out_dir):
+        raise AssertionError("le pipeline générique ne doit pas être utilisé pour un quotidien")
+
+    monkeypatch.setattr(module1_bridge, "generate_generic_bulletin_media", generic_spy)
+
+    quotidien = (SAMPLES / "Bulletin_quotidien_sample.pdf").read_bytes()
+    r = client.post("/bulletins", headers=staff(), files={"file": ("q.pdf", quotidien, "application/pdf")},
+                    data={"bulletin_type": "bulletin-quotidien"})
+    assert r.status_code == 201, r.text
+    b = r.json()
+    media_jobs.wait_idle()
+
+    assert len(calls) == 1
+    pdf_path, date_text, observed, forecast = calls[0]
+    assert str(pdf_path).endswith(".pdf") and date_text == b["date_text"]
+    assert observed and forecast
+
+    full = client.get(f"/bulletins/{b['id']}", headers=staff()).json()
+    assert full["media"]["status"] == "ready"
+
+
 def test_bulletin_list_filters_by_date(client, staff):
     from app import db as dbmod
     from app.models_content import Bulletin

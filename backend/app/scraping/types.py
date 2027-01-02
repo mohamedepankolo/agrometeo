@@ -57,7 +57,8 @@ MANUAL_TYPES = ("bulletin-quotidien", "bulletin-agrometeologique-decadaire",
                 "bulletin-hebdomadaire", "bulletin-mensuel", "bulletin-clima-sante")
 
 DEFAULT_TYPE = "bulletin-quotidien"
-DECADAIRE_TYPE = "bulletin-agrometeologique-decadaire"  # seul type qui garde le pipeline riche existant
+DECADAIRE_TYPE = "bulletin-agrometeologique-decadaire"  # pipeline riche existant (cartes du PDF)
+QUOTIDIEN_TYPE = "bulletin-quotidien"  # pipeline riche aussi (cartes du PDF), voir module1_bridge
 
 # Groupes de types qui désignent en réalité le même document ANAM, simplement étiqueté différemment
 # selon le canal de dépôt -- ex. le bulletin décadaire déposé dans le dossier local partagé CITADEL

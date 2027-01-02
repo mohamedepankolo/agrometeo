@@ -25,7 +25,7 @@ from . import module1_bridge as bridge
 from . import storage
 from .db import new_session
 from .models_content import Alert, Bulletin, MediaStatus, StationObservation, ZoneForecast
-from .scraping.types import DECADAIRE_TYPE
+from .scraping.types import DECADAIRE_TYPE, QUOTIDIEN_TYPE
 
 log = logging.getLogger("backend.media")
 _WORKERS = 2  # ffmpeg + services de traduction/synthèse externes : 2 générations au plus en parallèle
@@ -141,23 +141,27 @@ def run_alert_media(alert_id: str) -> None:
 
 
 def run_bulletin_media(bulletin_id: str, on_done=None) -> None:
-    """Décadaire format RECLIM (upload manuel back-office) : pipeline riche existant (cartes
-    extraites du PDF). Décadaire format public (scraper, voir parsers/decadaire_public.py) et les
-    autres types parlables (quotidien, hebdomadaire, ...) : pipeline générique, image fixe, à partir
-    de `parsed.narration_fr` -- un type "rapport" (non parlable) n'appelle jamais cette fonction.
-    `on_done`, si fourni, est appelé une fois la génération terminée (succès ou échec) -- sert à
-    déclencher la diffusion automatique seulement une fois `texts` rempli (voir
-    external_documents.py : diffuser avant que ce job ne termine enverrait un e-mail vide aux
-    destinataires en anglais/mooré, `_bulletin_sections` retombant alors sur `content.texts[lang]`,
-    encore vide à ce moment-là)."""
+    """Décadaire format RECLIM (upload manuel back-office) et quotidien (PR_02, scraper) : pipeline
+    riche (cartes extraites du PDF). Décadaire format public (scraper, voir
+    parsers/decadaire_public.py) et les autres types parlables (hebdomadaire, mensuel, ...) :
+    pipeline générique, image fixe, à partir de `parsed.narration_fr` -- un type "rapport" (non
+    parlable) n'appelle jamais cette fonction. `on_done`, si fourni, est appelé une fois la
+    génération terminée (succès ou échec) -- sert à déclencher la diffusion automatique seulement
+    une fois `texts` rempli (voir external_documents.py : diffuser avant que ce job ne termine
+    enverrait un e-mail vide aux destinataires en anglais/mooré, `_bulletin_sections` retombant
+    alors sur `content.texts[lang]`, encore vide à ce moment-là)."""
     def generate(bulletin: Bulletin):
         out_dir = storage.content_dir("bulletins", bulletin.id) / "media"
         shutil.rmtree(out_dir, ignore_errors=True)
-        is_reclim_decadaire = (bulletin.bulletin_type == DECADAIRE_TYPE
-                               and (bulletin.parsed or {}).get("format") != "public")
+        parsed = bulletin.parsed or {}
+        is_reclim_decadaire = bulletin.bulletin_type == DECADAIRE_TYPE and parsed.get("format") != "public"
         if is_reclim_decadaire:
             return bridge.generate_bulletin_media(storage.absolute(bulletin.pdf_path), out_dir)
-        narration_fr = (bulletin.parsed or {}).get("narration_fr") or ""
+        if bulletin.bulletin_type == QUOTIDIEN_TYPE and bulletin.pdf_path:
+            return bridge.generate_quotidien_bulletin_media(
+                storage.absolute(bulletin.pdf_path), parsed.get("date_text"),
+                parsed.get("observed") or "", parsed.get("forecast") or "", out_dir)
+        narration_fr = parsed.get("narration_fr") or ""
         return bridge.generate_generic_bulletin_media(narration_fr, out_dir)
 
     _enqueue(Bulletin, bulletin_id, generate, on_done=on_done)

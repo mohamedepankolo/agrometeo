@@ -8,6 +8,7 @@ Les fonctions de génération sont lentes (réseau + ffmpeg) : à appeler depuis
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path
 from .config import get_settings
 
 LANGS = ("fr", "en", "mos")
+log = logging.getLogger("backend.module1_bridge")
 
 
 def _load() -> None:
@@ -91,6 +93,28 @@ def generate_bulletin_media(pdf_path: Path, out_dir: Path) -> dict:
 
     out_dir.mkdir(parents=True, exist_ok=True)
     return _collect(generate_bulletin_all(str(pdf_path), str(out_dir)))
+
+
+def generate_quotidien_bulletin_media(pdf_path: Path, date_text: str | None, observed: str, forecast: str,
+                                      out_dir: Path) -> dict:
+    """Bulletin-quotidien (PR_02) -> 3 audios et 3 vidéos, cartes réelles du PDF (observée si
+    présente + prévision) au lieu de l'image fixe du pipeline générique -- voir F1.4. Repli sur ce
+    dernier si l'extraction des cartes échoue (PDF inhabituel, moins d'images que prévu) plutôt que
+    de faire échouer toute la génération pour ce seul défaut cosmétique."""
+    _load()
+    from generate_quotidien_bulletin import generate_quotidien_bulletin_all
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        return _collect(generate_quotidien_bulletin_all(str(pdf_path), date_text, observed, forecast, str(out_dir)))
+    except ValueError as exc:
+        log.warning("extraction des cartes échouée pour %s (%s) : repli sur l'image fixe", pdf_path, exc)
+        narration_fr = (f"Bulletin météorologique du Burkina Faso, {date_text}." if date_text
+                       else "Bulletin météorologique du Burkina Faso.")
+        if observed:
+            narration_fr += f" Temps des dernières 24 heures : {observed}"
+        narration_fr += f" Prévisions : {forecast}"
+        return generate_generic_bulletin_media(narration_fr, out_dir)
 
 
 def generate_generic_bulletin_media(narration_fr: str, out_dir: Path) -> dict:
